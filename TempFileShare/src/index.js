@@ -32,6 +32,12 @@ export default {
 
     if (request.method === "POST" && path === "/pass") return issuePass(request, env);
     if (request.method === "POST" && path === "/upload") return handleUpload(request, env);
+
+    // 大文件分片上传：create 拿会话 → 逐片 PUT → complete 合并
+    if (request.method === "POST" && path === "/api/mpu/create") return mpuCreate(request, env);
+    if (request.method === "PUT" && path === "/api/mpu/part") return mpuPart(request, env);
+    if (request.method === "POST" && path === "/api/mpu/complete") return mpuComplete(request, env);
+    if (request.method === "POST" && path === "/api/mpu/abort") return mpuAbort(request, env);
     if (request.method === "POST" && path === "/api/status") return handleStatus(request, env);
     if (request.method === "POST" && path === "/api/delete") return handleDelete(request, env);
     if (request.method === "GET" && path === "/api/list") return handleList(request, env);
@@ -222,6 +228,178 @@ async function handleUpload(request, env) {
   });
 }
 
+/* ============================== 分片上传（大文件） ============================== */
+
+/**
+ * Cloudflare 的请求体上限只看「单个请求」，所以把大文件切成每片 5MB~95MB，
+ * 每片单独发一次请求就能突破 100MB 限制。R2 分片规则：除最后一片外每片等大、
+ * 不小于 5MiB，最多 10000 片，单对象最大 5TiB。
+ */
+
+const MPU_MAX_PARTS = 500;            // 片太多请求数爆炸，这里按 500 片反推片大小
+const MPU_MIN_PART = 5 * 1024 * 1024;
+const MPU_MAX_PART = 95 * 1024 * 1024; // 留出余量，确保低于 100MB 请求体上限
+const MPU_TOKEN_TTL_MS = 6 * 3600 * 1000;
+
+const mpuLimitOf = (env) => Math.max(100, Number(env.MAX_MPU_MB) || 5120) * 1024 * 1024;
+
+/** 分片会话令牌绑定 key + uploadId，一次人机验证可用 6 小时 */
+async function mpuToken(env, key, uploadId, expires) {
+  return expires + "." + (await sign(env, "mpu|" + key + "|" + uploadId + "|" + expires));
+}
+
+async function verifyMpu(env, token, key, uploadId) {
+  const parts = String(token || "").split(".");
+  if (parts.length !== 2) return false;
+  const expires = parts[0];
+  const sig = parts[1];
+  if (!(Number(expires) > Date.now())) return false;
+  return (await sign(env, "mpu|" + key + "|" + uploadId + "|" + expires)) === sig;
+}
+
+async function mpuCreate(request, env) {
+  if (!(await verifyPass(request, env))) {
+    return json({ ok: false, msg: "上传凭证无效或已过期，请刷新页面重试" }, 403);
+  }
+  const ip = clientIp(request);
+  if (rateLimited("mpu", ip, 60, 60000)) {
+    return json({ ok: false, msg: "操作过于频繁，请稍后再试" }, 429);
+  }
+
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (e) {
+    body = {};
+  }
+
+  const size = Number(body.size) || 0;
+  if (!(size > 0)) return json({ ok: false, msg: "文件内容为空" }, 400);
+  const limit = mpuLimitOf(env);
+  if (size > limit) {
+    return json({ ok: false, msg: "文件超过分片上传上限 " + Math.round(limit / 1048576) + "MB" }, 400);
+  }
+
+  const fallback = Number(env.DEFAULT_EXPIRE_HOURS) || 720;
+  const hours = Math.min(720, Math.max(1, Number(body.expire) || fallback));
+  const expireAt = Date.now() + hours * 3600 * 1000;
+  const name = safeName(body.name);
+  const key = expireAt + "-" + crypto.randomUUID();
+
+  let partSize = MPU_MIN_PART;
+  const need = Math.ceil(size / MPU_MAX_PARTS / 1048576) * 1048576;
+  if (need > partSize) partSize = need;
+  if (partSize > MPU_MAX_PART) partSize = MPU_MAX_PART;
+  const partCount = Math.ceil(size / partSize);
+
+  const mpu = await env.R2_BUCKET.createMultipartUpload(key, {
+    httpMetadata: { contentType: String(body.type || "application/octet-stream") },
+    customMetadata: { name, expireAt: String(expireAt), expireHours: String(hours) },
+  });
+
+  const token = await mpuToken(env, key, mpu.uploadId, Date.now() + MPU_TOKEN_TTL_MS);
+  return json({
+    ok: true,
+    key,
+    uploadId: mpu.uploadId,
+    partSize,
+    partCount,
+    expireAt,
+    token,
+  });
+}
+
+async function mpuPart(request, env) {
+  const url = new URL(request.url);
+  const key = url.searchParams.get("key") || "";
+  const uploadId = url.searchParams.get("uploadId") || "";
+  const n = Number(url.searchParams.get("partNumber"));
+
+  if (!usableKey(key) || !uploadId || !(n >= 1 && n <= 10000)) {
+    return json({ ok: false, msg: "分片请求参数错误" }, 400);
+  }
+  if (!(await verifyMpu(env, request.headers.get("x-mpu"), key, uploadId))) {
+    return json({ ok: false, msg: "上传会话已失效，请重新上传" }, 403);
+  }
+
+  const len = Number(request.headers.get("content-length") || 0);
+  if (!(len > 0)) return json({ ok: false, msg: "分片内容为空" }, 400);
+  if (len > 100 * 1024 * 1024) return json({ ok: false, msg: "分片过大" }, 400);
+  if (len < MPU_MIN_PART && n < 10000) {
+    // 只有最后一片可以小于 5MiB；非末片太小会被 R2 拒绝，这里提前挡掉
+    const size = Number(url.searchParams.get("size") || 0);
+    if (size && (n - 1) * len + len < size) {
+      return json({ ok: false, msg: "非末尾分片必须不小于 5MB" }, 400);
+    }
+  }
+
+  try {
+    const mpu = env.R2_BUCKET.resumeMultipartUpload(key, uploadId);
+    const part = await mpu.uploadPart(n, request.body);
+    return json({ ok: true, partNumber: part.partNumber, etag: part.etag });
+  } catch (e) {
+    return json({ ok: false, msg: "分片上传失败：" + (e && e.message ? e.message : "未知错误") }, 400);
+  }
+}
+
+async function mpuComplete(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (e) {
+    body = {};
+  }
+  const key = String(body.key || "");
+  const uploadId = String(body.uploadId || "");
+  if (!usableKey(key) || !uploadId) return json({ ok: false, msg: "参数错误" }, 400);
+  if (!(await verifyMpu(env, body.token || request.headers.get("x-mpu"), key, uploadId))) {
+    return json({ ok: false, msg: "上传会话已失效，请重新上传" }, 403);
+  }
+
+  const parts = Array.isArray(body.parts) ? body.parts : [];
+  if (!parts.length) return json({ ok: false, msg: "没有分片记录" }, 400);
+  const clean = parts
+    .map((p) => ({ partNumber: Number(p && p.partNumber), etag: String((p && p.etag) || "") }))
+    .filter((p) => p.partNumber >= 1 && p.etag);
+  if (clean.length !== parts.length) return json({ ok: false, msg: "分片记录不完整" }, 400);
+
+  try {
+    const mpu = env.R2_BUCKET.resumeMultipartUpload(key, uploadId);
+    const obj = await mpu.complete(clean);
+    return json({
+      ok: true,
+      key,
+      name: (obj && obj.customMetadata && obj.customMetadata.name) || "download",
+      size: (obj && obj.size) || 0,
+      expireAt: expireOfKey(key),
+      link: new URL(request.url).origin + "/f/" + encodeURIComponent(key),
+    });
+  } catch (e) {
+    return json({ ok: false, msg: "合并分片失败：" + (e && e.message ? e.message : "未知错误") }, 400);
+  }
+}
+
+async function mpuAbort(request, env) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch (e) {
+    body = {};
+  }
+  const key = String(body.key || "");
+  const uploadId = String(body.uploadId || "");
+  if (!usableKey(key) || !uploadId) return json({ ok: false, msg: "参数错误" }, 400);
+  if (!(await verifyMpu(env, body.token || request.headers.get("x-mpu"), key, uploadId))) {
+    return json({ ok: false, msg: "上传会话已失效" }, 403);
+  }
+  try {
+    await env.R2_BUCKET.resumeMultipartUpload(key, uploadId).abort();
+    return json({ ok: true });
+  } catch (e) {
+    return json({ ok: false, msg: "取消失败：" + (e && e.message ? e.message : "未知错误") }, 400);
+  }
+}
+
 /* ============================== 文件状态查询 ============================== */
 
 // 每次查询的上限。R2 的 head() 会占用一次子请求，
@@ -383,8 +561,13 @@ async function cleanupExpired(env) {
 function renderPage(env) {
   const sitekey = env.TURNSTILE_SITEKEY || "";
   const maxMb = Math.round(maxBytesOf(env) / 1024 / 1024);
+  const maxUpMb = Math.round(mpuLimitOf(env) / 1048576);
+  const singleMb = Math.max(1, maxMb - 5);
   // 注意：占位符在页面里可能出现多次，必须全部替换
-  return PAGE.split("__SITEKEY__").join(JSON.stringify(sitekey)).split("__MAXMB__").join(String(maxMb));
+  return PAGE.split("__SITEKEY__").join(JSON.stringify(sitekey))
+    .split("__MAXMB__").join(String(maxMb))
+    .split("__SINGLE__").join(String(singleMb))
+    .split("__MAXUP__").join(String(maxUpMb));
 }
 
 const PAGE = `<!doctype html>
@@ -469,7 +652,7 @@ const PAGE = `<!doctype html>
 
   <div class="drop" id="drop">
     <div>把文件拖到这里，或 <button type="button" class="linkbtn" id="pick">选择文件</button></div>
-    <div class="hint">单个文件最大 __MAXMB__ MB，可一次选择多个</div>
+    <div class="hint">单个文件最大 __MAXUP__ MB，可一次选择多个（超过 __SINGLE__ MB 自动分片上传）</div>
   </div>
   <input type="file" id="file" multiple hidden>
   <ul class="files" id="list"></ul>
@@ -508,6 +691,8 @@ const PAGE = `<!doctype html>
 
   var SITEKEY = __SITEKEY__;
   var MAXMB = __MAXMB__;
+  var SINGLE_MB = __SINGLE__;   // 小于这个体积直接单请求上传
+  var MAXUP_MB = __MAXUP__;     // 分片上传的总体积上限
   var LMAX = 500;        // 清单最多渲染多少行
 
   var files = [];
@@ -687,10 +872,10 @@ const PAGE = `<!doctype html>
   function addFiles(fl) {
     var skipped = 0;
     for (var i = 0; i < fl.length; i++) {
-      if (fl[i].size > MAXMB * 1048576) { skipped++; continue; }
+      if (fl[i].size > MAXUP_MB * 1048576) { skipped++; continue; }
       files.push(fl[i]);
     }
-    setMsg(skipped ? "有 " + skipped + " 个文件超过 " + MAXMB + "MB，已跳过" : "", false);
+    setMsg(skipped ? "有 " + skipped + " 个文件超过 " + MAXUP_MB + "MB，已跳过" : "", false);
     render();
   }
 
@@ -862,6 +1047,136 @@ const PAGE = `<!doctype html>
     });
   }
 
+  /* ---------------- 分片上传（大文件，手机浏览器同样适用） ---------------- */
+
+  var MPU_STORE = "tfs.mpu.v1";
+
+  function loadSessions() {
+    try { return JSON.parse(localStorage.getItem(MPU_STORE) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function saveSessions(m) {
+    try { localStorage.setItem(MPU_STORE, JSON.stringify(m)); } catch (e) { /* 忽略 */ }
+  }
+
+  /** 单片 PUT：XHR 才有上传进度；发送的是 Blob 切片，不会把整个文件读进内存 */
+  function putPart(s, pn, blob, onProgress) {
+    return new Promise(function (resolve) {
+      var url = "/api/mpu/part?key=" + encodeURIComponent(s.key) +
+        "&uploadId=" + encodeURIComponent(s.uploadId) +
+        "&partNumber=" + pn + "&size=" + s.size;
+      var xhr = new XMLHttpRequest();
+      xhr.open("PUT", url, true);
+      xhr.setRequestHeader("x-mpu", s.token);
+      xhr.setRequestHeader("content-type", "application/octet-stream");
+      if (xhr.upload && onProgress) {
+        xhr.upload.onprogress = function (e) { if (e.lengthComputable) onProgress(e.loaded); };
+      }
+      xhr.onload = function () {
+        var d = null;
+        try { d = JSON.parse(xhr.responseText); } catch (e) { d = null; }
+        if (!d) d = { ok: false, msg: "服务器返回异常（HTTP " + xhr.status + "）" };
+        resolve(d);
+      };
+      xhr.onerror = function () { resolve({ ok: false, msg: "网络错误，分片上传失败" }); };
+      xhr.onabort = function () { resolve({ ok: false, msg: "上传已取消" }); };
+      xhr.send(blob);
+    });
+  }
+
+  function partBytes(s, pn, total) {
+    var start = (pn - 1) * s.partSize;
+    return Math.min(s.partSize, total - start);
+  }
+
+  /** 大文件：建会话 → 切片逐片上传（失败重试）→ 合并；刷新/断网可用本地会话续传 */
+  function runMpu(f, hours, pass, onProgress) {
+    var total = f.size;
+    var sid = f.name + "|" + f.size;
+    var store = loadSessions();
+    var s = store[sid];
+
+    function persist() { try { store[sid] = s; saveSessions(store); } catch (e) { /* 忽略 */ } }
+
+    var prep;
+    if (s && s.key && s.uploadId && s.token && s.partSize && s.expireAt > Date.now() + 600000) {
+      prep = Promise.resolve();
+    } else {
+      prep = fetch("/api/mpu/create", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-pass": pass },
+        body: JSON.stringify({ name: f.name, size: f.size, type: f.type || "", expire: hours })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (!d || !d.ok) throw new Error((d && d.msg) || "创建分片上传失败");
+        s = {
+          key: d.key, uploadId: d.uploadId, token: d.token, partSize: d.partSize,
+          partCount: d.partCount, size: f.size, expireAt: d.expireAt, done: {}
+        };
+        persist();
+      });
+    }
+
+    function makeStep(pn) {
+      return function () {
+        if (s.done[pn]) return null;
+        var start = (pn - 1) * s.partSize;
+        var end = Math.min(start + s.partSize, total);
+        var blob = f.slice(start, end);
+        var before = doneBytes;
+        var retry = 0;
+
+        function attempt() {
+          return putPart(s, pn, blob, function (loaded) {
+            onProgress(Math.min(total, before + Math.min(loaded, end - start)), total);
+          }).then(function (d) {
+            if (!d || !d.ok) {
+              var err = new Error((d && d.msg) || "分片上传失败");
+              err.fatal = !!(d && d.msg && d.msg.indexOf("会话已失效") >= 0);
+              throw err;
+            }
+            s.done[pn] = d.etag;
+            persist();
+            doneBytes += (end - start);
+            onProgress(doneBytes, total);
+          }).catch(function (err) {
+            if (!err.fatal && retry < 3) {
+              retry++;
+              return new Promise(function (res) { window.setTimeout(res, 1000 * retry); }).then(attempt);
+            }
+            throw err;
+          });
+        }
+        return attempt();
+      };
+    }
+
+    var doneBytes = 0;
+
+    return prep.then(function () {
+      for (var k = 1; k <= s.partCount; k++) {
+        if (s.done[k]) doneBytes += partBytes(s, k, total);
+      }
+      onProgress(doneBytes, total);
+
+      var chain = Promise.resolve();
+      for (var pn = 1; pn <= s.partCount; pn++) chain = chain.then(makeStep(pn));
+
+      return chain.then(function () {
+        var parts = [];
+        for (var i = 1; i <= s.partCount; i++) parts.push({ partNumber: i, etag: s.done[i] });
+        return fetch("/api/mpu/complete", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ key: s.key, uploadId: s.uploadId, token: s.token, parts: parts })
+        }).then(function (r) { return r.json(); }).then(function (d) {
+          if (!d || !d.ok) throw new Error((d && d.msg) || "合并分片失败");
+          delete store[sid];
+          saveSessions(store);
+          return d;
+        });
+      });
+    });
+  }
+
   function runOne(f, hours, pass) {
     var row = makeProgressRow(f);
     var lastT = Date.now();
@@ -881,17 +1196,25 @@ const PAGE = `<!doctype html>
         (speed > 1024 ? " · " + human(speed) + "/s" : "");
     }
 
-    return uploadOne(f, hours, pass, onProgress).then(function (d) {
-      if (d.ok) {
+    var task = f.size > SINGLE_MB * 1048576
+      ? runMpu(f, hours, pass, onProgress)
+      : uploadOne(f, hours, pass, onProgress);
+
+    return task.then(function (d) {
+      if (d && d.ok) {
         row.box.className = "pitem done";
         row.fill.style.width = "100%";
         row.sub.textContent = "完成 · " + human(d.size);
         if (d.key) freshKeys[d.key] = 1; // 刷新清单后高亮刚传的这一行
-      } else {
-        row.box.className = "pitem fail";
-        row.sub.textContent = d.msg || "上传失败";
+        return d;
       }
-      return d;
+      row.box.className = "pitem fail";
+      row.sub.textContent = (d && d.msg) || "上传失败";
+      return d || { ok: false, msg: "上传失败" };
+    }, function (err) {
+      row.box.className = "pitem fail";
+      row.sub.textContent = (err && err.message) || "上传失败";
+      return { ok: false, key: "", msg: (err && err.message) || "上传失败" };
     });
   }
 

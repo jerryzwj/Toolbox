@@ -13,6 +13,7 @@ import { spawnSync } from "node:child_process";
 const env = {
   TURNSTILE_SITEKEY: "0x4AAAAAAFYM49JF01aa3bWT",
   MAX_MB: "100",
+  MAX_MPU_MB: "5120",
   DEFAULT_EXPIRE_HOURS: "720",
 };
 
@@ -26,7 +27,7 @@ const chk = (cond, msg) => {
 };
 
 chk(res.status === 200, "首页返回 200");
-chk(html.indexOf("__SITEKEY__") < 0 && html.indexOf("__MAXMB__") < 0, "占位符已全部替换");
+chk(html.indexOf("__SITEKEY__") < 0 && html.indexOf("__MAXMB__") < 0 && html.indexOf("__SINGLE__") < 0 && html.indexOf("__MAXUP__") < 0, "占位符已全部替换");
 chk(html.indexOf('SITEKEY = "0x') >= 0, "人机验证公钥已注入");
 
 const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
@@ -55,10 +56,18 @@ const marks = [
   "服务器上的文件",
   "freshKeys",
   "任何设备打开",
+  "/api/mpu/create",
+  "/api/mpu/part",
+  "/api/mpu/complete",
+  "自动分片上传",
 ];
 for (const m of marks) chk(html.indexOf(m) >= 0, "页面含标记 " + m);
 
-chk(html.indexOf("localStorage") < 0, "页面不再依赖浏览器本地存储");
+// 本地存储只保留「分片续传会话」这一处，文件清单仍以服务器为准
+const lsUses = (body.match(/localStorage/g) || []).length;
+chk(lsUses > 0 && lsUses <= 6, "localStorage 仅用于分片续传会话（出现 " + lsUses + " 次）");
+chk(html.indexOf("tfs.mpu.v1") >= 0, "续传会话键名正确");
+chk(html.indexOf("tfs.history.v1") < 0, "已移除旧的本地历史清单");
 chk(html.indexOf("清空记录") < 0, "已移除「清空记录」按钮");
 
 console.log(bad ? "\n=== 失败 " + bad + " 项 ===" : "\n=== 全部通过 ===");

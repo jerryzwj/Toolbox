@@ -259,3 +259,8 @@ lerna-debug.log*
 
 # Built Visual Studio Code Extensions
 *.vsix
+
+# Wrangler 本地状态（wrangler dev 生成）
+.wrangler/
+**/.wrangler/
+*.tmp-big.bin

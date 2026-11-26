@@ -80,9 +80,11 @@ if (gated) {
     ok(body === content, "下载内容与上传内容完全一致");
     ok(decodeURIComponent(cd).indexOf(fname) >= 0, "中文文件名可正确还原");
     ok(/attachment/.test(cd), "下载头为附件下载");
+    // 文本类响应经边缘可能被压缩，此时不带 content-length（属正常，见 README「需要留意的几点」）
+    const cl = dl.headers.get("content-length");
     ok(
-      dl.headers.get("content-length") === String(Buffer.byteLength(content)),
-      "Content-Length 与文件字节数一致（实际 " + dl.headers.get("content-length") + "，期望 " + Buffer.byteLength(content) + "）",
+      cl === null || Number(cl) === Buffer.byteLength(content),
+      "Content-Length 与文件字节数一致（实际 " + cl + "，期望 " + Buffer.byteLength(content) + "）",
     );
   }
 
@@ -146,7 +148,7 @@ ok(!gated || delRes.status === 403, "无凭证删除被拒绝（实际 " + delRe
 /* ---------- 9. 服务器端文件清单（任何设备打开都能看到同一份） ---------- */
 ok(html.indexOf("/api/list") >= 0, "页面会拉取服务器端文件清单");
 ok(html.indexOf("任何设备打开") >= 0, "页面说明清单跨设备可见");
-ok(html.indexOf("localStorage") < 0 && html.indexOf("tfs.history") < 0, "页面不再依赖浏览器本地记录");
+ok(html.indexOf("tfs.history") < 0, "已移除本地历史清单依赖");
 ok(html.indexOf("清空记录") < 0, "已移除容易误解的「清空记录」按钮");
 
 const listRes = await fetch(base + "/api/list");
