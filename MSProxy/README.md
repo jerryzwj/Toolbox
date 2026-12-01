@@ -16,8 +16,8 @@ MSProxy 是一个运行在 Cloudflare Workers 上的多站代理服务。代理�
 
 - **D1 数据库存储**：配置存入 Cloudflare D1，首次请求自动建表，无需手动初始化
 - **网页可视化管理**：内置管理面板，密码登录后可在网页上增/删/改配置
-- **子域名透传（推荐）**：`N.域名/任意路径` 整站代理，页面内所有链接天然正确
-- **路径代理（兼容）**：`域名/N` 仍可用，向后兼容已有引用
+- **Slug 子域名透传（推荐）**：`自定义标识.域名/任意路径` 整站代理，页面内所有链接天然正确；标识留空时按名称自动生成
+- **路径代理（兼容）**：`域名/N` 仍可用，按顺序号映射，向后兼容已有引用
 - **密码保护**：管理功能通过 `ADMIN_PASSWORD` 环境变量鉴权，未配置时禁用（默认安全）
 - **智能缓存**：5 分钟内存缓存，增删配置后即时失效
 - **超时保护**：10 秒超时，避免服务阻塞
@@ -65,11 +65,11 @@ Worker 详情 → Settings → Variables and Secrets → Add：
    - Route：`*.你的域名/*`
    - Zone：选你的域名
 
-完成后 `1.你的域名`、`2.你的域名`... 自动全部生效，无需逐个添加。
+完成后 `标识1.你的域名`、`标识2.你的域名`... 自动全部生效，无需逐个添加。
 
 ### 5. 添加配置
 
-访问 Worker 根路径 → 点右上角「管理」→ 输入密码 → 填名称 + URL → 添加/更新
+访问 Worker 根路径 → 点右上角「管理」→ 输入密码 → 填名称 + 子域名标识（可空，自动生成）+ URL → 添加/更新
 
 ## 📖 使用方法
 
@@ -77,9 +77,9 @@ Worker 详情 → Settings → Variables and Secrets → Add：
 
 | 方式 | 地址 | 说明 |
 |------|------|------|
-| 子域名透传（推荐） | `https://1.你的域名/` | 整站代理，下级菜单/链接正常 |
-| 子域名子路径 | `https://1.你的域名/任意路径` | 透传到目标站对应路径 |
-| 路径代理（兼容） | `https://你的域名/1` | 仅透传查询参数 |
+| Slug 子域名透传（推荐） | `https://标识.你的域名/` | 整站代理，下级菜单/链接正常 |
+| 子域名子路径 | `https://标识.你的域名/任意路径` | 透传到目标站对应路径 |
+| 路径代理（兼容） | `https://你的域名/1` | 按顺序号映射，仅透传查询参数 |
 
 **根路径**：访问主域名 `https://你的域名/` 查看代理列表页。
 
@@ -95,11 +95,11 @@ Worker 详情 → Settings → Variables and Secrets → Add：
 ### 示例请求
 
 ```bash
-# 子域名整站代理（推荐）
-curl https://1.你的域名/
-curl "https://1.你的域名/api.php/provide/vod?ac=list"
+# Slug 子域名整站代理（推荐）
+curl https://demo.你的域名/
+curl "https://demo.你的域名/api.php/provide/vod?ac=list"
 
-# 路径代理（兼容）
+# 路径代理（兼容，按顺序号）
 curl https://你的域名/1
 curl "https://你的域名/2?param=value"
 ```
@@ -122,20 +122,22 @@ curl "https://你的域名/2?param=value"
 CREATE TABLE IF NOT EXISTS proxy_config (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   name TEXT NOT NULL UNIQUE,
+  slug TEXT,
   target_url TEXT NOT NULL,
   sort_order INTEGER DEFAULT 0,
   created_at TEXT DEFAULT (datetime('now'))
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_proxy_config_slug ON proxy_config(slug);
 ```
 
 常用 SQL（也可在 D1 Console 直接执行）：
 
 ```sql
 -- 查询全部
-SELECT name, target_url, sort_order FROM proxy_config ORDER BY sort_order;
+SELECT name, slug, target_url, sort_order FROM proxy_config ORDER BY sort_order;
 
--- 新增
-INSERT INTO proxy_config (name, target_url, sort_order) VALUES ('示例', 'https://example.com/api', 1);
+-- 新增（slug 可留空，Worker 会按名称自动生成）
+INSERT INTO proxy_config (name, slug, target_url, sort_order) VALUES ('示例', 'demo', 'https://example.com/api', 1);
 
 -- 修改
 UPDATE proxy_config SET target_url='新地址' WHERE name='示例';
@@ -151,7 +153,7 @@ DELETE FROM proxy_config WHERE name='示例';
 | 方法 | 路径 | 功能 | 请求体 |
 |------|------|------|--------|
 | GET | `/__admin/config` | 列出全部配置 | — |
-| POST | `/__admin/config` | 添加/更新 | `{action:"add", name, target_url, sort_order?}` |
+| POST | `/__admin/config` | 添加/更新 | `{action:"add", name, slug?, target_url, sort_order?}` |
 | POST | `/__admin/config` | 删除 | `{action:"delete", name}` |
 
 ## 🛠️ 技术实现
@@ -159,7 +161,7 @@ DELETE FROM proxy_config WHERE name='示例';
 ### 核心流程
 
 1. **管理分流**：请求优先匹配 `/__admin/*` 管理接口（密码鉴权）
-2. **子域名代理**：`N.域名/路径` → 基于目标站 origin 透传对应路径
+2. **Slug 子域名代理**：`标识.域名/路径` → 基于目标站 origin 透传对应路径
 3. **路径代理**：`域名/N` → 透传查询参数到目标站（兼容）
 4. **列表页**：主域名根路径渲染代理列表 + 管理面板
 5. **配置读取**：D1 查询 + 5 分钟内存缓存，增删后即时失效
@@ -167,7 +169,7 @@ DELETE FROM proxy_config WHERE name='示例';
 ### 关键技术点
 
 - **Cloudflare D1**：SQLite 数据库，存储代理配置
-- **子域名透传**：基于 hostname 首段数字识别，整站路径透传，下级链接天然闭环
+- **Slug 子域名透传**：基于 hostname 首段标识匹配 `slug` 字段，整站路径透传，下级链接天然闭环
 - **INSERT OR REPLACE**：同名配置覆盖，实现"编辑"语义
 - **内存缓存 + 即时失效**：模块级变量缓存，增删后 `invalidateConfigCache` 清空
 - **Promise.race**：请求超时控制
@@ -176,7 +178,8 @@ DELETE FROM proxy_config WHERE name='示例';
 
 ```
 MSProxy/
-├── worker.js       # 主服务代码
+├── worker.js       # 主服务代码（Worker 入口）
+├── wrangler.toml  # Wrangler 部署配置（Worker 名 dnz、D1 绑定、管理密码）
 └── README.md       # 项目文档
 ```
 
@@ -188,7 +191,7 @@ MSProxy/
 - Worker 是否已绑定 D1 数据库（变量名 `DB`）
 - proxy_config 表是否有数据（首次需通过管理面板或 SQL 添加）
 
-### Q: 子域名 `1.域名` 无法访问？
+### Q: 子域名 `标识.域名` 无法访问？
 
 **A:** 子域名方案必须：
 - 使用自己的域名（`*.workers.dev` 不支持通配符子域名）
