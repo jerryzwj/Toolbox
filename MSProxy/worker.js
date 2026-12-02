@@ -391,7 +391,11 @@ export default {
       .arrow{flex-shrink:0;color:#9ca3af;}
       .target-link{color:#fa8c16;font-weight:bold;text-decoration:underline;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;flex:1;font-size:13px;}
       .admin-bar{text-align:right;margin-bottom:15px;}
-      #admin-panel{margin-bottom:20px;padding:15px;border:1px dashed #722ed1;border-radius:12px;background:#faf5ff;}
+      .modal-mask{position:fixed;inset:0;background:rgba(17,24,39,.45);display:none;align-items:center;justify-content:center;padding:20px;z-index:1000;}
+      .modal-mask.open{display:flex;}
+      .modal-card{background:#fff;border-radius:16px;padding:22px;width:100%;max-width:520px;box-shadow:0 8px 30px rgba(17,24,39,.18);}
+      .modal-title{font-size:16px;font-weight:bold;color:#1f2937;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;}
+      .modal-close{border:none;background:#f3f4f6;color:#666;width:28px;height:28px;border-radius:8px;cursor:pointer;font-size:15px;line-height:1;}
       .admin-input{padding:6px 8px;font-size:13px;border:1px solid #d9d9d9;border-radius:8px;background:#fff;}
       .admin-btn{padding:6px 14px;font-size:13px;border:none;border-radius:10px;cursor:pointer;color:#fff;}
       @media (max-width:600px){
@@ -408,23 +412,26 @@ export default {
       <div class="admin-bar">
         <button id="admin-toggle" class="admin-btn" style="background:#722ed1;">管理</button>
       </div>
-      <div id="admin-panel" style="display:none;">
-        <div id="auth-area">
-          <label style="font-size:13px;">管理密码：</label>
-          <input id="admin-pwd" type="password" placeholder="输入管理密码" class="admin-input">
-          <button id="login-btn" class="admin-btn" style="background:#722ed1;">登录</button>
-        </div>
-        <div id="manage-area" style="display:none;">
-          <div style="font-size:14px;font-weight:bold;color:#722ed1;margin-bottom:10px;">添加 / 更新配置（同名将覆盖）</div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
-            <input id="m-name" placeholder="源名称" class="admin-input" style="flex:1;min-width:140px;">
-            <input id="m-slug" placeholder="子域名标识(留空自动生成)" class="admin-input" style="flex:1;min-width:140px;">
-            <input id="m-url" placeholder="目标 URL" class="admin-input" style="flex:2;min-width:200px;">
-            <input id="m-order" type="number" placeholder="顺序(可空)" class="admin-input" style="width:110px;">
-            <button id="add-btn" class="admin-btn" style="background:#52c41a;">添加/更新</button>
+      <div id="admin-modal" class="modal-mask">
+        <div class="modal-card">
+          <div class="modal-title"><span>管理代理配置</span><button id="modal-close" class="modal-close" title="关闭">✕</button></div>
+          <div id="auth-area">
+            <label style="font-size:13px;">管理密码：</label>
+            <input id="admin-pwd" type="password" placeholder="输入管理密码" class="admin-input">
+            <button id="login-btn" class="admin-btn" style="background:#722ed1;">登录</button>
           </div>
-          <div id="admin-msg" style="font-size:12px;min-height:16px;"></div>
-          <button id="logout-btn" style="margin-top:8px;padding:6px 14px;font-size:12px;border:1px solid #d9d9d9;border-radius:10px;background:#fff;color:#666;cursor:pointer;">退出管理</button>
+          <div id="manage-area" style="display:none;">
+            <div style="font-size:14px;font-weight:bold;color:#722ed1;margin-bottom:10px;">添加 / 更新配置（同名将覆盖）</div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px;">
+              <input id="m-name" placeholder="源名称" class="admin-input" style="flex:1;min-width:140px;">
+              <input id="m-slug" placeholder="子域名标识(留空自动生成)" class="admin-input" style="flex:1;min-width:140px;">
+              <input id="m-url" placeholder="目标 URL" class="admin-input" style="flex:2;min-width:200px;">
+              <input id="m-order" type="number" placeholder="顺序(可空)" class="admin-input" style="width:110px;">
+              <button id="add-btn" class="admin-btn" style="background:#52c41a;">添加/更新</button>
+            </div>
+            <div id="admin-msg" style="font-size:12px;min-height:16px;"></div>
+            <button id="logout-btn" style="margin-top:8px;padding:6px 14px;font-size:12px;border:1px solid #d9d9d9;border-radius:10px;background:#fff;color:#666;cursor:pointer;">退出管理</button>
+          </div>
         </div>
       </div>
       <div style="font-size:16px;">${listHtml}</div>
@@ -433,11 +440,14 @@ export default {
       var ADMIN_API = '/__admin/config';
       var adminPwd = sessionStorage.getItem('adminPwd') || '';
       var adminToggle = document.getElementById('admin-toggle');
-      var adminPanel = document.getElementById('admin-panel');
+      var adminModal = document.getElementById('admin-modal');
       var authArea = document.getElementById('auth-area');
       var manageArea = document.getElementById('manage-area');
       var adminMsg = document.getElementById('admin-msg');
       var adminConfigData = [];
+
+      function openModal() { adminModal.classList.add('open'); }
+      function closeModal() { adminModal.classList.remove('open'); }
 
       function showMsg(text, ok) {
         adminMsg.textContent = text;
@@ -469,11 +479,18 @@ export default {
         setEditBtnsVisible(false);
         var pwdInput = document.getElementById('admin-pwd');
         if (pwdInput) pwdInput.value = '';
+        closeModal();
       }
 
       adminToggle.addEventListener('click', function() {
-        adminPanel.style.display = adminPanel.style.display === 'none' ? 'block' : 'none';
-        if (adminPwd) enterManageMode();
+        if (adminModal.classList.contains('open')) { closeModal(); }
+        else { openModal(); if (adminPwd) enterManageMode(); }
+      });
+
+      document.getElementById('modal-close').addEventListener('click', closeModal);
+
+      adminModal.addEventListener('click', function(e) {
+        if (e.target === adminModal) closeModal();
       });
 
       document.getElementById('login-btn').addEventListener('click', function() {
@@ -510,6 +527,7 @@ export default {
           .then(function(r) {
             if (r.status === 200 && r.data.code === 0) {
               showMsg('添加/更新成功，刷新中...', true);
+              closeModal();
               setTimeout(function() { location.reload(); }, 600);
             } else {
               showMsg(r.data.msg || '操作失败', false);
@@ -550,6 +568,7 @@ export default {
       for (var i = 0; i < editBtns.length; i++) {
         (function(btn) {
           btn.addEventListener('click', function() {
+            openModal();
             var item = btn.closest('.proxy-item');
             var name = decodeURIComponent(item.dataset.name);
             var targetUrl = item.dataset.url || '';
@@ -572,7 +591,6 @@ export default {
       document.getElementById('logout-btn').addEventListener('click', exitManageMode);
 
       if (adminPwd) {
-        adminPanel.style.display = 'block';
         fetch(ADMIN_API, { headers: { 'X-Admin-Password': adminPwd } })
           .then(function(res) { return res.json(); })
           .then(function(d) {
@@ -580,7 +598,6 @@ export default {
               adminConfigData = d.data || [];
               enterManageMode();
             } else {
-              showMsg('密码已失效，请重新登录', false);
               exitManageMode();
             }
           })
