@@ -1,27 +1,127 @@
-// Cloudflare Workers + KV 导航页【最终修复版】- 解决模板字符串语法错误
+// Cloudflare Workers + KV 导航页｜取消书签操作密码，保留页面访问密码
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const path = url.pathname;
 
     // ===================== 全局配置 =====================
-    const BOOKMARK_PASSWORD = env.BOOKMARK_PASSWORD || 'default123';
-    const MAX_ERROR_COUNT = 3;
-    const LOCK_DURATION = 60;
+    const PAGE_ACCESS_PASSWORD = env.BOOKMARK_PASSWORD || '123'; // 页面访问密码（环境变量）
+    const AUTH_COOKIE_NAME = "bookmark_page_auth";
+    const AUTH_TTL_SEC = 60 * 60; // 鉴权Cookie有效期：1小时，单位秒
 
+    // 解析Cookie
+    const cookieHeader = request.headers.get("cookie") || "";
+    const cookies = Object.fromEntries(cookieHeader.split("; ").map(c => {
+      const [k, v] = c.split("=");
+      return [k, v];
+    }));
+    const isPageAuthOk = cookies[AUTH_COOKIE_NAME] === "valid";
 
-
-    // ===================== 工具函数：密码验证 =====================
-    async function verifyPassword(env, inputPwd, clientIP) {
-      // 简化密码验证，取消输错次数锁定
-      if (inputPwd === BOOKMARK_PASSWORD) {
-        return { success: true };
-      } else {
-        return { success: false, msg: '密码错误' };
+    // ---------------- 登录提交接口：验证页面访问密码 ----------------
+    if (path === "/auth-login" && request.method === "POST") {
+      try {
+        const body = await request.json();
+        const inputPwd = body.password ?? "";
+        if (inputPwd === PAGE_ACCESS_PASSWORD) {
+          return new Response(JSON.stringify({ success: true }), {
+            headers: {
+              "Content-Type": "application/json",
+              "Set-Cookie": `${AUTH_COOKIE_NAME}=valid; Max-Age=${AUTH_TTL_SEC}; Path=/; HttpOnly; SameSite=Strict; Secure`
+            }
+          });
+        } else {
+          return new Response(JSON.stringify({ success: false, msg: "页面访问密码错误" }), {
+            status: 401,
+            headers: { "Content-Type": "application/json" }
+          });
+        }
+      } catch (err) {
+        return new Response(JSON.stringify({ success: false, msg: "请求异常" }), {
+          status: 400,
+          headers: { "Content-Type": "application/json" }
+        });
       }
     }
 
-    // ===================== API 接口 =====================
+    // ---------------- 退出登录接口，清除鉴权Cookie ----------------
+    if (path === "/logout") {
+      return new Response(null, {
+        status: 302,
+        headers: {
+          "Location": "/",
+          "Set-Cookie": `${AUTH_COOKIE_NAME}=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict; Secure`
+        }
+      });
+    }
+
+    // ===================== 未鉴权：输出密码登录页面 =====================
+    if (!isPageAuthOk) {
+      const loginHtml = `
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>访问验证</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0;font-family:system-ui, -apple-system}
+body{background:#0f172a;color:#fff;height:100vh;display:flex;align-items:center;justify-content:center;padding:16px}
+.box{width:100%;max-width:340px;padding:2rem;border-radius:16px;background:#1e293b;border:1px solid #334155}
+h2{text-align:center;margin-bottom:1.5rem;font-weight:500;color:#cbd5e1}
+input{width:100%;padding:14px 16px;border:1px solid #475569;border-radius:10px;background:#0f172a;color:#fff;font-size:16px;margin-bottom:1rem;outline:none}
+input:focus{border-color:#165DFF}
+button{width:100%;padding:14px;border:none;border-radius:10px;background:#165DFF;color:#fff;font-size:16px;cursor:pointer}
+button:hover{background:#0e42d2}
+.tip{margin-top:1rem;text-align:center;color:#94a3b8;font-size:14px}
+</style>
+</head>
+<body>
+<div class="box">
+<h2>🔐 网址导航访问验证</h2>
+<input id="pwd" type="password" placeholder="请输入页面访问密码">
+<button onclick="submitLogin()">确认验证</button>
+<div class="tip">验证通过后1小时内免重新输入</div>
+</div>
+<script>
+async function submitLogin(){
+  const pwd = document.getElementById('pwd').value.trim();
+  if(!pwd){alert('请输入访问密码');return}
+  const res = await fetch('/auth-login',{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({password:pwd})
+  })
+  const ret = await res.json();
+  if(ret.success){
+    location.reload();
+  }else{
+    alert(ret.msg || '密码错误，请重试');
+  }
+}
+document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
+</script>
+</body>
+</html>
+`;
+      return new Response(loginHtml, { headers: { "Content-Type": "text/html;charset=utf-8" } });
+    }
+
+    // ===================== 下面鉴权通过后，执行业务逻辑 =====================
+    // ===================== 旧数据迁移函数 =====================
+    async function migrateOldDataToCategories(env, oldBookmarks) {
+      const catMap = {};
+      oldBookmarks.forEach(item => {
+        const cat = item.category || '未分类';
+        if (!catMap[cat]) catMap[cat] = [];
+        catMap[cat].push({ name: item.name, url: item.url });
+      });
+      const categories = Object.keys(catMap);
+      await env.BOOKMARKS_KV.put('bookmarks:categories', JSON.stringify(categories));
+      for (const cat of categories) {
+        await env.BOOKMARKS_KV.put(`bookmarks:${cat}`, JSON.stringify(catMap[cat]));
+      }
+    }
+
     // 1. 获取分类列表
     if (path === '/api/get-categories' && request.method === 'GET') {
       try {
@@ -81,39 +181,26 @@ export default {
       }
     }
 
-    // 3. 保存书签
+    // 3. 保存书签（已移除操作密码校验）
     if (path === '/api/save-bookmark' && request.method === 'POST') {
       try {
         const data = await request.json();
-        const { name, url, category, password, isEditing, originalName, originalUrl } = data;
+        const { name, url, category, isEditing, originalName, originalUrl } = data;
         const cat = category || '未分类';
-
-        // 所有保存操作都需要密码验证
-        const clientIP = request.headers.get('CF-Connecting-IP') || 'unknown';
-        const verifyResult = await verifyPassword(env, password, clientIP);
-        if (!verifyResult.success) {
-          return new Response(JSON.stringify({ success: false, msg: verifyResult.msg }), {
-            status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
-          });
-        }
 
         const bookmarksStr = await env.BOOKMARKS_KV.get(`bookmarks:${cat}`);
         const bookmarks = bookmarksStr ? JSON.parse(bookmarksStr) : [];
 
         let existIndex = -1;
         if (isEditing && originalName && originalUrl) {
-          // 编辑模式下，使用原始名称和URL查找原书签
           existIndex = bookmarks.findIndex(item => item.name === originalName && item.url === originalUrl);
         } else {
-          // 非编辑模式或没有原始信息，使用新名称和URL查找
-          existIndex = bookmarks.findIndex(item => item.name === name && item.url === url);
+          existIndex = bookmarks.findIndex(item => item.name === name);
         }
         
         if (existIndex > -1) {
-          // 更新原书签
           bookmarks[existIndex] = { name, url };
         } else {
-          // 创建新书签
           bookmarks.unshift({ name, url });
         }
 
@@ -137,20 +224,12 @@ export default {
       }
     }
 
-    // 4. 删除书签
+    // 4. 删除书签（已移除操作密码校验）
     if (path === '/api/delete-bookmark' && request.method === 'POST') {
       try {
         const data = await request.json();
-        const { name, url, category, password } = data;
+        const { name, url, category } = data;
         const cat = category || '未分类';
-
-        const clientIP = request.headers.get('CF-Connecting-IP') || 'unknown';
-        const verifyResult = await verifyPassword(env, password, clientIP);
-        if (!verifyResult.success) {
-          return new Response(JSON.stringify({ success: false, msg: verifyResult.msg }), {
-            status: 403, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
-          });
-        }
 
         const bookmarksStr = await env.BOOKMARKS_KV.get(`bookmarks:${cat}`);
         const bookmarks = bookmarksStr ? JSON.parse(bookmarksStr) : [];
@@ -175,7 +254,7 @@ export default {
       }
     }
 
-    // ===================== 前端页面（封装为独立变量，避免模板字符串断裂）=====================
+    // ===================== 前端页面：移除所有书签操作密码输入框 =====================
     const htmlContent = `
 <!DOCTYPE html>
 <html lang="zh-CN">
@@ -183,7 +262,7 @@ export default {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="mobile-web-app-capable" content="yes">
-  <title>我的专属网址导航</title>
+  <title>网址导航</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
   <script>
@@ -211,7 +290,6 @@ export default {
   </script>
   <style type="text/tailwindcss">
     @layer utilities {
-      /* 改进的玻璃态样式，带紫色发光效果 */
       .glass {
         backdrop-filter: blur(12px);
         border: 1px solid rgba(255, 255, 255, 0.4);
@@ -219,8 +297,6 @@ export default {
         background: rgba(255, 255, 255, 0.95);
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
       }
-      
-      /* 深色模式下的玻璃态，带紫色发光效果 */
       .glass-dark {
         backdrop-filter: blur(12px);
         border: 1px solid rgba(138, 43, 226, 0.4);
@@ -232,16 +308,12 @@ export default {
           0 8px 32px rgba(0, 0, 0, 0.15);
         transition: all 0.3s ease;
       }
-      
-      /* 卡片悬停时增强发光效果 */
       .glass-dark:hover {
         box-shadow: 
           0 0 40px rgba(138, 43, 226, 0.5),
           inset 0 1px 0 rgba(255, 255, 255, 0.15),
           0 12px 40px rgba(0, 0, 0, 0.2);
       }
-      
-      /* 模态框样式改进，带紫色发光效果 */
       .modal-glass {
         backdrop-filter: blur(20px);
         border: 1px solid rgba(138, 43, 226, 0.2);
@@ -249,7 +321,6 @@ export default {
         background: rgba(255, 255, 255, 0.95);
         box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
       }
-      
       .dark .modal-glass {
         background: rgba(17, 24, 39, 0.95);
         border: 1px solid rgba(138, 43, 226, 0.4);
@@ -258,8 +329,6 @@ export default {
           inset 0 1px 0 rgba(255, 255, 255, 0.1),
           0 8px 32px rgba(0, 0, 0, 0.15);
       }
-      
-      /* 分类下拉菜单样式 */
       .category-dropdown {
         max-height: 180px;
         overflow-y: auto;
@@ -267,27 +336,20 @@ export default {
         border: 1px solid rgba(138, 43, 226, 0.3);
         box-shadow: 0 0 20px rgba(138, 43, 226, 0.2);
       }
-      
-      /* 分类下拉菜单项样式 */
       .category-dropdown-item {
         transition: all 0.15s ease;
       }
-      
       .category-dropdown-item:hover {
         background-color: rgba(138, 43, 226, 0.1);
         color: #8a2be2;
       }
-      
       .dark .category-dropdown-item:hover {
         background-color: rgba(138, 43, 226, 0.2);
         color: #d8b4fe;
       }
-      
-      /* 卡片悬停效果增强 */
       .card-hover {
         transition: all 0.25s ease;
       }
-      
       .card-hover:hover {
         @apply md:translate-y-custom-4px;
         box-shadow: 
@@ -295,40 +357,17 @@ export default {
           inset 0 1px 0 rgba(255, 255, 255, 0.1),
           0 12px 40px rgba(0, 0, 0, 0.2);
       }
-      
-      /* 分类标签样式改进 */
       .category-tag {
         transition: all 0.2s ease;
       }
-      
       .category-tag.active {
         background: linear-gradient(135deg, #165DFF, #8a2be2);
         color: white;
         box-shadow: 0 4px 15px rgba(138, 43, 226, 0.4);
         border: 1px solid rgba(138, 43, 226, 0.5);
       }
-      
-      /* 按钮发光效果 */
-      .btn-glow {
-        background: linear-gradient(135deg, #165DFF, #8a2be2);
-        box-shadow: 0 4px 15px rgba(138, 43, 226, 0.4);
-        transition: all 0.3s ease;
-        border: 1px solid rgba(138, 43, 226, 0.5);
-      }
-      
-      .btn-glow:hover {
-        box-shadow: 0 6px 20px rgba(138, 43, 226, 0.6);
-        transform: translateY(-1px);
-      }
-      
-      /* 无点击高亮 */
       .no-tap {
         -webkit-tap-highlight-color: transparent;
-      }
-      
-      /* 文字发光效果 */
-      .text-glow {
-        text-shadow: 0 0 10px rgba(138, 43, 226, 0.5);
       }
     }
   </style>
@@ -336,8 +375,6 @@ export default {
     * {
       box-sizing: border-box;
     }
-    
-    /* 深色背景星空效果 */
     body {
       touch-action: manipulation;
       background: 
@@ -346,25 +383,19 @@ export default {
         radial-gradient(circle at 40% 80%, rgba(138, 43, 226, 0.05) 0%, transparent 50%),
         radial-gradient(circle at 60% 20%, rgba(138, 43, 226, 0.05) 0%, transparent 50%);
     }
-    
-    /* 滚动条样式 */
     ::-webkit-scrollbar {
       height: 4px;
       width: 4px;
     }
-    
     ::-webkit-scrollbar-thumb {
       background: rgba(138, 43, 226, 0.4);
       border-radius: 2px;
       box-shadow: 0 0 10px rgba(138, 43, 226, 0.5);
     }
-    
     .overflow-x-auto {
       scrollbar-width: thin;
       -ms-overflow-style: none;
     }
-    
-    /* 星星背景效果 */
     body::before {
       content: '';
       position: fixed;
@@ -385,13 +416,9 @@ export default {
       pointer-events: none;
       z-index: -1;
     }
-    
-    /* 黑暗模式下显示星星背景 */
     .dark body::before {
       opacity: 1;
     }
-    
-    /* 发光边框动画 */
     @keyframes glowPulse {
       0%, 100% {
         box-shadow: 
@@ -406,8 +433,6 @@ export default {
           0 12px 40px rgba(0, 0, 0, 0.2);
       }
     }
-    
-    /* 为卡片和头部添加呼吸灯效果 */
     .glass-dark {
       animation: glowPulse 3s ease-in-out infinite;
     }
@@ -419,13 +444,18 @@ export default {
       <h1 class="text-[clamp(1.1rem,3vw,1.6rem)] font-bold text-primary flex items-center gap-2">
         <i class="fa fa-link text-lg"></i> 我的专属网址导航
       </h1>
-      <div class="flex items-center gap-3">
-        <!-- 黑暗模式切换按钮 -->
+      <div class="flex items-center gap-2 md:gap-3 flex-wrap">
         <button id="themeToggle" class="text-gray-600 dark:text-gray-300 hover:text-primary dark:hover:text-primary text-lg transition-colors no-tap">
           <i class="fa fa-moon-o dark:hidden"></i>
           <i class="fa fa-sun-o hidden dark:inline"></i>
         </button>
-        <button id="addBtn" class="bg-primary text-white px-3.5 py-1.5 rounded-full flex items-center gap-1.5 shadow-lg hover:opacity-90 transition-all text-sm">
+        <button id="apiDocBtn" class="bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full flex items-center gap-1.5 hover:bg-gray-200 dark:hover:bg-slate-600 transition-all text-sm">
+          <i class="fa fa-code text-sm"></i> API
+        </button>
+        <button id="logoutBtn" class="bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-300 px-3 py-1.5 rounded-full flex items-center gap-1.5 hover:bg-red-200 dark:hover:bg-red-900/50 transition-all text-sm">
+          <i class="fa fa-sign-out text-sm"></i> 退出
+        </button>
+        <button id="addBtn" class="bg-primary text-white px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-lg hover:opacity-90 transition-all text-sm">
           <i class="fa fa-plus text-sm"></i> 添加
         </button>
       </div>
@@ -456,31 +486,27 @@ export default {
           <i class="fa fa-times"></i>
         </button>
       </div>
-      <form id="bookmarkForm" class="space-y-4">
+      <form id="bookmarkForm" class="space-y-4" autocomplete="off">
         <input type="hidden" id="editCategory">
         <input type="hidden" id="originalName">
         <input type="hidden" id="originalUrl">
         <input type="hidden" id="isEditing" value="false">
         <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站名称</label>
-          <input type="text" id="name" required class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：百度、GitHub">
+          <input type="text" id="name" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：百度、GitHub">
         </div>
         <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站地址</label>
-          <input type="url" id="url" required class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="https://www.baidu.com">
+          <input type="url" id="url" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="https://www.baidu.com">
           <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">✅ 无需加载图标，页面更流畅</p>
         </div>
         <div class="relative">
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">分类（必填）</label>
-          <input type="text" id="category" required class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：工具类、影音类、编程类">
+          <input type="text" id="category" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：工具类、影音类、编程类">
           <div id="categoryDropdown" class="category-dropdown absolute left-0 right-0 mt-1 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-slate-800 hidden">
             <div id="categoryDropdownItems" class="p-2 space-y-1"></div>
           </div>
           <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">💡 可直接选择已有分类，或输入新分类</p>
-        </div>
-        <div id="passwordContainer" class="hidden">
-          <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">操作密码</label>
-          <input type="password" id="password" required class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="请输入操作密码">
         </div>
         <button type="submit" class="w-full bg-primary text-white py-3 rounded-lg shadow-md hover:opacity-90 transition-all mt-2 text-base no-tap">保存网址</button>
       </form>
@@ -496,11 +522,7 @@ export default {
         </button>
       </div>
       <div class="space-y-4">
-        <p class="text-sm text-gray-600 dark:text-gray-300">删除操作需要验证密码，删除后无法恢复！</p>
-        <div>
-          <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">操作密码</label>
-          <input type="password" id="deletePassword" required class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="请输入操作密码">
-        </div>
+        <p class="text-sm text-gray-600 dark:text-gray-300">确定要删除这条书签吗？删除后无法恢复！</p>
         <input type="hidden" id="deleteName">
         <input type="hidden" id="deleteUrl">
         <input type="hidden" id="deleteCategory">
@@ -509,35 +531,100 @@ export default {
     </div>
   </div>
 
+  <div id="apiDocModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-101 hidden backdrop-blur-sm no-tap">
+    <div class="modal-glass w-[94%] max-w-2xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-lg font-bold text-primary flex items-center gap-2">
+          <i class="fa fa-code"></i> API 接口文档
+        </h2>
+        <button id="closeApiDocBtn" class="text-gray-600 dark:text-gray-300 hover:text-primary dark:hover:text-primary text-lg transition-colors no-tap">
+          <i class="fa fa-times"></i>
+        </button>
+      </div>
+      <div class="space-y-6 text-sm">
+        <div>
+          <h3 class="font-bold text-primary mb-2 flex items-center gap-2">
+            <i class="fa fa-save"></i> 1. 保存书签
+          </h3>
+          <div class="bg-gray-50 dark:bg-slate-800 rounded-lg p-4">
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>接口地址:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded text-primary">/api/save-bookmark</code></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>请求方法:</strong> <span class="bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-400 px-2 py-1 rounded">POST</span></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-3"><strong>请求头:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded">Content-Type: application/json</code></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>请求体:</strong></p>
+            <pre class="bg-gray-900 text-gray-100 p-3 rounded-lg overflow-x-auto text-xs"><code>{
+  "name": "网站名称",
+  "url": "网站地址",
+  "category": "分类名称",
+  "isEditing": false,
+  "originalName": "",
+  "originalUrl": ""
+}</code></pre>
+          </div>
+        </div>
+        <div>
+          <h3 class="font-bold text-primary mb-2 flex items-center gap-2">
+            <i class="fa fa-trash"></i> 2. 删除书签
+          </h3>
+          <div class="bg-gray-50 dark:bg-slate-800 rounded-lg p-4">
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>接口地址:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded text-primary">/api/delete-bookmark</code></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>请求方法:</strong> <span class="bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 px-2 py-1 rounded">POST</span></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-3"><strong>请求头:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded">Content-Type: application/json</code></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>请求体:</strong></p>
+            <pre class="bg-gray-900 text-gray-100 p-3 rounded-lg overflow-x-auto text-xs"><code>{
+  "name": "网站名称",
+  "url": "网站地址",
+  "category": "分类名称"
+}</code></pre>
+          </div>
+        </div>
+        <div>
+          <h3 class="font-bold text-primary mb-2 flex items-center gap-2">
+            <i class="fa fa-folder-open"></i> 3. 获取分类列表
+          </h3>
+          <div class="bg-gray-50 dark:bg-slate-800 rounded-lg p-4">
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>接口地址:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded text-primary">/api/get-categories</code></p>
+            <p class="text-gray-600 dark:text-gray-300"><strong>请求方法:</strong> <span class="bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 px-2 py-1 rounded">GET</span></p>
+          </div>
+        </div>
+        <div>
+          <h3 class="font-bold text-primary mb-2 flex items-center gap-2">
+            <i class="fa fa-bookmark"></i> 4. 获取书签列表
+          </h3>
+          <div class="bg-gray-50 dark:bg-slate-800 rounded-lg p-4">
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>接口地址:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded text-primary">/api/get-bookmarks</code></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>请求方法:</strong> <span class="bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 px-2 py-1 rounded">GET</span></p>
+            <p class="text-gray-600 dark:text-gray-300"><strong>查询参数:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded">?category=分类名称</code> (可选，不传则获取全部)</p>
+          </div>
+        </div>
+        <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700/50 rounded-lg p-3">
+          <p class="text-yellow-800 dark:text-yellow-300 text-xs flex items-center gap-2">
+            <i class="fa fa-info-circle"></i>页面访问密码在环境变量 BOOKMARK_PASSWORD 设置；鉴权通过后即可增删改书签，无需额外操作密码。
+          </p>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     let bookmarks = [];
     let allCategories = [];
     let filteredCategory = 'all';
-
-    // 统一使用科技蓝，取消随机颜色
     const cardColorPool = [
-      'rgba(22,93,255,0.2)', // 科技蓝，浅色模式
+      'rgba(22,93,255,0.2)',
     ];
     const darkCardColorPool = [
-      'rgba(138,43,226,0.2)', // 科技紫蓝，深色模式
+      'rgba(138,43,226,0.2)',
     ];
-
-    // 延迟获取DOM元素，在DOMContentLoaded后获取
     let bookmarkList, categoryFilter, addBtn, closeBtn, modal, modalTitle, bookmarkForm;
     let nameInput, urlInput, categoryInput, editCategoryInput, isEditingInput;
-    let passwordContainer, passwordInput, categoryDropdown, categoryDropdownItems;
-    let themeToggle;
-    let deleteModal, closeDeleteBtn, deletePasswordInput, deleteNameInput;
+    let categoryDropdown, categoryDropdownItems;
+    let themeToggle, logoutBtn;
+    let deleteModal, closeDeleteBtn, deleteNameInput;
     let deleteUrlInput, deleteCategoryInput, confirmDeleteBtn;
     
-    // 黑暗模式切换逻辑
     function initTheme() {
-      // 检测用户系统的颜色偏好
       const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-      // 从localStorage中获取用户之前的主题设置
       const savedTheme = localStorage.getItem('theme');
-      
-      // 设置初始主题
       if (savedTheme) {
         document.documentElement.classList.toggle('dark', savedTheme === 'dark');
       } else {
@@ -546,18 +633,18 @@ export default {
     }
     
     function toggleTheme() {
-      // 切换主题
       document.documentElement.classList.toggle('dark');
-      // 保存主题到localStorage
       const isDark = document.documentElement.classList.contains('dark');
       localStorage.setItem('theme', isDark ? 'dark' : 'light');
-      // 重新渲染书签，更新卡片背景颜色
       renderBookmarks();
+    }
+
+    function doLogout(){
+      location.href="/logout";
     }
 
     function getRandomCardBg() {
       const isDark = document.documentElement.classList.contains('dark');
-      // 直接返回对应颜色池的第一个元素，不再使用随机数
       return isDark ? darkCardColorPool[0] : cardColorPool[0];
     }
 
@@ -574,17 +661,12 @@ export default {
     }
 
     async function getBookmarks(category = 'all') {
-      // 缓存配置
-      const CACHE_DURATION = 300000; // 5分钟
+      const CACHE_DURATION = 300000;
       const cacheKey = 'bookmarks_' + category;
       const cacheTimestampKey = 'bookmarks_' + category + '_timestamp';
-      
-      // 检查缓存是否有效
       const cachedData = localStorage.getItem(cacheKey);
       const cacheTimestamp = localStorage.getItem(cacheTimestampKey);
       const now = Date.now();
-      
-      // 如果缓存存在且未过期，直接返回缓存数据
       if (cachedData && cacheTimestamp && (now - parseInt(cacheTimestamp)) < CACHE_DURATION) {
         const data = JSON.parse(cachedData);
         if (category === 'all') {
@@ -592,39 +674,26 @@ export default {
         }
         return data;
       }
-      
-      // 缓存过期或不存在，从服务器获取数据
       try {
         const url = category === 'all' 
           ? '/api/get-bookmarks' 
-          : \`/api/get-bookmarks?category=\${encodeURIComponent(category)}\`;
+          : '/api/get-bookmarks?category=' + encodeURIComponent(category);
         const res = await fetch(url);
         const data = await res.json();
-        
-        // 更新缓存
         localStorage.setItem(cacheKey, JSON.stringify(data));
         localStorage.setItem(cacheTimestampKey, now.toString());
-        
-        // 如果是获取全部书签，更新全局bookmarks变量
         if (category === 'all') {
           bookmarks = data;
-          // 同时更新所有分类的缓存
           localStorage.setItem('bookmarks_all', JSON.stringify(data));
           localStorage.setItem('bookmarks_all_timestamp', now.toString());
         }
-        
         return data;
       } catch (err) {
-        // 网络请求失败，尝试使用缓存数据
         if (cachedData) {
           const data = JSON.parse(cachedData);
-          if (category === 'all') {
-            bookmarks = data;
-          }
+          if (category === 'all') bookmarks = data;
           return data;
         }
-        
-        // 没有缓存，返回空数据或默认数据
         const backup = localStorage.getItem('bookmarks_all');
         bookmarks = backup ? JSON.parse(backup) : [];
         return category === 'all' ? bookmarks : bookmarks.filter(item => item.category === category);
@@ -643,18 +712,13 @@ export default {
           alert(result.msg);
           return false;
         }
-        
-        // 清除所有书签缓存，确保下次获取最新数据
         localStorage.removeItem('bookmarks_all');
         localStorage.removeItem('bookmarks_all_timestamp');
-        
-        // 清除特定分类的缓存
         const categories = await getCategories();
         categories.forEach(cat => {
           localStorage.removeItem('bookmarks_' + cat);
           localStorage.removeItem('bookmarks_' + cat + '_timestamp');
         });
-        
         await refreshBookmarks();
         return true;
       } catch (err) {
@@ -663,30 +727,25 @@ export default {
       }
     }
 
-    async function deleteBookmark(name, url, category, password) {
+    async function deleteBookmark(name, url, category) {
       try {
         const res = await fetch('/api/delete-bookmark', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, url, category, password })
+          body: JSON.stringify({ name, url, category })
         });
         const result = await res.json();
         if (!result.success) {
           alert(result.msg);
           return false;
         }
-        
-        // 清除所有书签缓存，确保下次获取最新数据
         localStorage.removeItem('bookmarks_all');
         localStorage.removeItem('bookmarks_all_timestamp');
-        
-        // 清除特定分类的缓存
         const categories = await getCategories();
         categories.forEach(cat => {
           localStorage.removeItem('bookmarks_' + cat);
           localStorage.removeItem('bookmarks_' + cat + '_timestamp');
         });
-        
         await refreshBookmarks();
         return true;
       } catch (err) {
@@ -707,12 +766,10 @@ export default {
       const matchedCategories = allCategories.filter(cat => 
         cat.toLowerCase().includes(inputVal)
       );
-
       if (matchedCategories.length === 0) {
         categoryDropdown.classList.add('hidden');
         return;
       }
-
       categoryDropdownItems.innerHTML = '';
       matchedCategories.forEach(cat => {
         const item = document.createElement('div');
@@ -724,7 +781,6 @@ export default {
         });
         categoryDropdownItems.appendChild(item);
       });
-
       categoryDropdown.classList.remove('hidden');
     }
 
@@ -732,7 +788,6 @@ export default {
       const allBtn = categoryFilter.querySelector('[data-category="all"]');
       categoryFilter.innerHTML = '';
       categoryFilter.appendChild(allBtn);
-
       allCategories.forEach(cat => {
         const btn = document.createElement('button');
         btn.className = 'category-tag px-3 py-2 rounded-full glass dark:glass-dark hover:bg-primary/10 no-tap text-sm min-w-[70px] text-center';
@@ -747,7 +802,6 @@ export default {
         });
         categoryFilter.appendChild(btn);
       });
-
       allBtn.addEventListener('click', async () => {
         document.querySelectorAll('.category-tag').forEach(b => b.classList.remove('active'));
         allBtn.classList.add('active');
@@ -759,18 +813,16 @@ export default {
 
     function renderBookmarks(customBookmarks = null) {
       const renderData = customBookmarks || bookmarks;
-
       if (renderData.length === 0) {
         bookmarkList.innerHTML = \`
           <div class="glass dark:glass-dark p-6 text-center">
             <i class="fa fa-star-o text-4xl text-primary mb-3 opacity-80"></i>
-            <p class="text-base text-gray-600 dark:text-gray-300">\${filteredCategory === 'all' ? '暂无收藏的网址' : \`「\${filteredCategory}」分类下暂无网址\`}</p>
+            <p class="text-base text-gray-600 dark:text-gray-300">\${filteredCategory === 'all' ? '暂无收藏的网址' : '「' + filteredCategory + '」分类下暂无网址'}</p>
             <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">点击右上角「添加」，开始收藏你的常用网站吧 ✨</p>
           </div>
         \`;
         return;
       }
-
       const groupedBookmarks = {};
       if (filteredCategory === 'all') {
         renderData.forEach(item => {
@@ -781,7 +833,6 @@ export default {
       } else {
         groupedBookmarks[filteredCategory] = renderData;
       }
-
       let html = '';
       Object.keys(groupedBookmarks).forEach(cat => {
         const items = groupedBookmarks[cat];
@@ -792,23 +843,14 @@ export default {
             </h2>
             <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
         \`;
-
         items.forEach(item => {
           const cardBg = getRandomCardBg();
           const itemId = 'bookmark-' + item.name.replace(/\W/g, '') + '-' + item.url.replace(/\W/g, '');
-          // 卡片容器
           html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer" style="background: ' + cardBg + '" data-id="' + itemId + '" data-url="' + item.url + '">';
-          
-          // 卡片内容容器，提高层级
           html += '<div class="flex flex-col h-full relative z-10">';
-          
-          // 标题和操作按钮
           html += '<div class="flex items-center justify-between mb-2">';
           html += '<div class="flex items-center gap-2 flex-1">';
-          // 显示名称的第一个字符作为图标
           const firstChar = item.name.charAt(0).toUpperCase();
-          
-          // 添加名称首字符作为图标
           html += '<div class="w-6 h-6 rounded-md overflow-hidden bg-primary/20 dark:bg-primary/30 flex items-center justify-center flex-shrink-0 text-primary dark:text-white font-bold text-xs">';
           html += firstChar;
           html += '</div>';
@@ -823,20 +865,12 @@ export default {
           html += '</button>';
           html += '</div>';
           html += '</div>';
-          
-          // URL显示
           html += '<div class="text-[10px] sm:text-xs text-gray-600 dark:text-gray-300 break-all hover:text-primary transition-colors mb-2 flex-1">' + item.url + '</div>';
-          
-          // 分类标签
-          html += '<p class="text-[9px] sm:text-xs text-gray-500 dark:text-gray-400 mt-1 bg-gray-100/60 dark:bg-slate-700/50 px-1.5 py-0.5 rounded-md">' + cat + '</p>';
-          
           html += '</div>';
           html += '</div>';
         });
-
         html += '</div></div>';
       });
-
       bookmarkList.innerHTML = html;
     }
 
@@ -847,7 +881,6 @@ export default {
       document.getElementById('originalName').value = '';
       document.getElementById('originalUrl').value = '';
       isEditingInput.value = 'false';
-      passwordContainer.classList.remove('hidden'); // 显示密码输入框
       modal.classList.remove('hidden');
       nameInput.focus();
       renderCategoryDropdown();
@@ -862,8 +895,6 @@ export default {
       document.getElementById('originalName').value = name;
       document.getElementById('originalUrl').value = url;
       isEditingInput.value = 'true';
-      passwordContainer.classList.remove('hidden');
-      passwordInput.value = '';
       modal.classList.remove('hidden');
       nameInput.focus();
       renderCategoryDropdown();
@@ -873,15 +904,10 @@ export default {
       deleteNameInput.value = name;
       deleteUrlInput.value = url;
       deleteCategoryInput.value = category;
-      deletePasswordInput.value = '';
       deleteModal.classList.remove('hidden');
-      deletePasswordInput.focus();
     }
 
-    // 将bookmarkForm的事件监听器移到initPage函数内部
-
     async function initPage() {
-      // 获取所有DOM元素
       bookmarkList = document.getElementById('bookmarkList');
       categoryFilter = document.getElementById('categoryFilter');
       addBtn = document.getElementById('addBtn');
@@ -894,27 +920,26 @@ export default {
       categoryInput = document.getElementById('category');
       editCategoryInput = document.getElementById('editCategory');
       isEditingInput = document.getElementById('isEditing');
-      passwordContainer = document.getElementById('passwordContainer');
-      passwordInput = document.getElementById('password');
       categoryDropdown = document.getElementById('categoryDropdown');
       categoryDropdownItems = document.getElementById('categoryDropdownItems');
       themeToggle = document.getElementById('themeToggle');
+      logoutBtn = document.getElementById('logoutBtn');
       
       deleteModal = document.getElementById('deleteModal');
       closeDeleteBtn = document.getElementById('closeDeleteBtn');
-      deletePasswordInput = document.getElementById('deletePassword');
       deleteNameInput = document.getElementById('deleteName');
       deleteUrlInput = document.getElementById('deleteUrl');
       deleteCategoryInput = document.getElementById('deleteCategory');
       confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
       
-      // 初始化主题
+      const apiDocBtn = document.getElementById('apiDocBtn');
+      const apiDocModal = document.getElementById('apiDocModal');
+      const closeApiDocBtn = document.getElementById('closeApiDocBtn');
+
       initTheme();
-      
-      // 绑定主题切换按钮事件监听器
       themeToggle.addEventListener('click', toggleTheme);
-      
-      // 绑定其他事件监听器
+      logoutBtn.addEventListener('click', doLogout);
+
       categoryInput.addEventListener('input', renderCategoryDropdown);
       categoryInput.addEventListener('focus', renderCategoryDropdown);
       document.addEventListener('click', (e) => {
@@ -927,57 +952,46 @@ export default {
       modal.addEventListener('click', (e) => e.target === modal && modal.classList.add('hidden'));
       closeDeleteBtn.addEventListener('click', () => deleteModal.classList.add('hidden'));
       deleteModal.addEventListener('click', (e) => e.target === deleteModal && deleteModal.classList.add('hidden'));
-      
-      // 绑定卡片点击事件监听器（只绑定一次）
+      apiDocBtn.addEventListener('click', () => apiDocModal.classList.remove('hidden'));
+      closeApiDocBtn.addEventListener('click', () => apiDocModal.classList.add('hidden'));
+      apiDocModal.addEventListener('click', (e) => e.target === apiDocModal && apiDocModal.classList.add('hidden'));
+
       bookmarkList.addEventListener('click', (e) => {
         const editBtn = e.target.closest('.edit-btn');
         const deleteBtn = e.target.closest('.delete-btn');
         const card = e.target.closest('.glass, .glass-dark');
-        
         if (editBtn) {
-          // 阻止事件冒泡
           e.stopPropagation();
           const name = editBtn.dataset.name;
           const url = editBtn.dataset.url;
           const category = editBtn.dataset.category;
           editBookmark(name, url, category);
         } else if (deleteBtn) {
-          // 阻止事件冒泡
           e.stopPropagation();
           const name = deleteBtn.dataset.name;
           const url = deleteBtn.dataset.url;
           const category = deleteBtn.dataset.category;
           showDeleteModal(name, url, category);
         } else if (card) {
-          // 获取卡片的URL并跳转
           const url = card.dataset.url;
           if (url) {
             window.open(url, '_blank', 'noopener noreferrer');
           }
         }
       });
-      
-      // 绑定删除确认按钮事件监听器
+
       confirmDeleteBtn.addEventListener('click', async () => {
         const name = deleteNameInput.value;
         const url = deleteUrlInput.value;
         const category = deleteCategoryInput.value;
-        const password = deletePasswordInput.value.trim();
-
-        if (!password) {
-          alert('请输入操作密码！');
-          return;
-        }
-
-        const success = await deleteBookmark(name, url, category, password);
+        const success = await deleteBookmark(name, url, category);
         if (success) {
           deleteModal.classList.add('hidden');
           renderCategoryFilter();
           renderBookmarks();
         }
       });
-      
-      // 绑定表单提交事件监听器
+
       bookmarkForm.addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = nameInput.value.trim();
@@ -985,47 +999,35 @@ export default {
         const newCategory = categoryInput.value.trim() || '未分类';
         const oldCategory = editCategoryInput.value || newCategory;
         const isEditing = isEditingInput.value === 'true';
-        const password = passwordInput.value.trim(); // 总是需要密码
-
-        if (!password) {
-          alert('请输入操作密码！');
-          return;
-        }
-
         const originalName = document.getElementById('originalName').value;
         const originalUrl = document.getElementById('originalUrl').value;
-
         let success = true;
         if (isEditing && oldCategory !== newCategory) {
-          success = await deleteBookmark(originalName, originalUrl, oldCategory, password);
+          success = await deleteBookmark(originalName, originalUrl, oldCategory);
           if (!success) return;
         }
-
         success = await saveBookmark({ 
           name, url, category: newCategory, 
           originalName: isEditing ? originalName : '', 
           originalUrl: isEditing ? originalUrl : '', 
-          password: password, // 总是传递密码
           isEditing 
         });
         if (success) {
           modal.classList.add('hidden');
         }
       });
-      
+
       await getCategories();
       await getBookmarks('all');
       renderCategoryFilter();
       renderBookmarks();
       localStorage.setItem('bookmarks_categories', JSON.stringify(allCategories));
     }
-
     window.addEventListener('DOMContentLoaded', initPage);
   </script>
 </body>
 </html>`;
 
-    // 返回 HTML 响应（核心修复：使用独立变量，避免模板字符串断裂）
     return new Response(htmlContent, {
       headers: { 'Content-Type': 'text/html; charset=utf-8' }
     });
