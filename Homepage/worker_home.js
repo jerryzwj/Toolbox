@@ -171,6 +171,15 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
 
     // ===================== 下面鉴权通过后，执行业务逻辑 =====================
     // ===================== 旧数据迁移函数 =====================
+    // 网页标题里的 HTML 实体还原（&amp; &#39; 之类）
+    function decodeHtmlEntities(s) {
+      const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ', middot: '·', mdash: '—', ndash: '–', hellip: '…' };
+      return String(s || '')
+        .replace(/&#x([0-9a-fA-F]+);/g, (m, h) => String.fromCodePoint(parseInt(h, 16)))
+        .replace(/&#(\d+);/g, (m, d) => String.fromCodePoint(parseInt(d, 10)))
+        .replace(/&([a-zA-Z]+);/g, (m, name) => (named[name] != null ? named[name] : m));
+    }
+
     async function migrateOldDataToCategories(env, oldBookmarks) {
       const catMap = {};
       oldBookmarks.forEach(item => {
@@ -344,7 +353,46 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       }
     }
 
-    // 6. 导出全部数据
+    // 6. 读取网页标题（给「添加网址」自动填名称用，浏览器直连会被 CORS 拦，放服务端取）
+    if (path === '/api/site-title' && request.method === 'GET') {
+      const target = url.searchParams.get('url') || '';
+      const jsonOut = (obj) => new Response(JSON.stringify(obj), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' }
+      });
+      try {
+        const u = new URL(target);
+        if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('仅支持 http/https');
+        const ctl = new AbortController();
+        const timer = setTimeout(() => ctl.abort(), 6000);
+        let res;
+        try {
+          res = await fetch(u.toString(), {
+            signal: ctl.signal,
+            redirect: 'follow',
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+              'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+              'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8'
+            }
+          });
+        } finally {
+          clearTimeout(timer);
+        }
+        const ctype = (res.headers.get('content-type') || '').toLowerCase();
+        let title = '';
+        if (res.ok && ctype.indexOf('text/') === 0) {
+          const text = (await res.text()).slice(0, 300000);
+          const m = text.match(/<title[^>]*>([\s\S]*?)<\/title>/i);
+          if (m) title = decodeHtmlEntities(m[1]);
+        }
+        title = title.replace(/\s+/g, ' ').trim().slice(0, 60);
+        return jsonOut({ success: !!title, title, status: res.status });
+      } catch (err) {
+        return jsonOut({ success: false, title: '', msg: err.message });
+      }
+    }
+
+    // 7. 导出全部数据
     if (path === '/api/export' && request.method === 'GET') {
       const categoriesStr = await env.BOOKMARKS_KV.get('bookmarks:categories');
       const categories = categoriesStr ? JSON.parse(categoriesStr) : [];
@@ -775,7 +823,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站名称</label>
           <input type="text" id="name" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：百度、GitHub">
-          <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">✨ 填了网址会自动生成名称，可手动修改</p>
+          <p id="nameHint" class="text-xs text-gray-600 dark:text-gray-300 mt-1">✨ 填了网址会自动读取网站名称，可手动修改</p>
         </div>
         <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站地址</label>
@@ -878,6 +926,17 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
             <p class="text-gray-600 dark:text-gray-300"><strong>查询参数:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded">?category=分类名称</code> (可选，不传则获取全部)</p>
           </div>
         </div>
+        <div>
+          <h3 class="font-bold text-primary mb-2 flex items-center gap-2">
+            <i class="fa fa-search"></i> 5. 读取网页标题
+          </h3>
+          <div class="bg-gray-50 dark:bg-slate-800 rounded-lg p-4">
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>接口地址:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded text-primary">/api/site-title</code></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>请求方法:</strong> <span class="bg-blue-100 dark:bg-blue-900/30 text-blue-700 dark:text-blue-400 px-2 py-1 rounded">GET</span></p>
+            <p class="text-gray-600 dark:text-gray-300 mb-2"><strong>查询参数:</strong> <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded">?url=https://example.com</code></p>
+            <p class="text-gray-600 dark:text-gray-300">服务端抓取目标网页的 &lt;title&gt;，用于「添加网址」自动填名称；取不到时前端退回域名。返回 <code class="bg-white dark:bg-slate-700 px-2 py-1 rounded">{"success":true,"title":"..."}</code></p>
+          </div>
+        </div>
         <div class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-700/50 rounded-lg p-3">
           <p class="text-yellow-800 dark:text-yellow-300 text-xs flex items-center gap-2">
             <i class="fa fa-info-circle"></i>页面访问密码在环境变量 BOOKMARK_PASSWORD 设置；鉴权通过后即可增删改书签，无需额外操作密码。
@@ -944,7 +1003,10 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     ];
     let bookmarkList, categoryFilter, addBtn, closeBtn, modal, modalTitle, bookmarkForm;
     let nameInput, urlInput, categoryInput, editCategoryInput, isEditingInput;
+    let nameHint;
     let nameAuto = true;
+    let titleTimer = null;
+    let titleSeq = 0;
     let categoryDropdown, categoryDropdownItems;
     let themeToggle, logoutBtn;
     let deleteModal, closeDeleteBtn, deleteNameInput;
@@ -1306,17 +1368,32 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       bookmarkList.innerHTML = html;
     }
 
-    // 从网址推断一个可读名称（用户仍可手动改）
+    // 从网址推断一个可读名称（拿不到网页标题时的兜底，用户仍可手动改）
+    // 注意：这段在 Worker 模板字符串里，正则不能带反斜杠，统一用字符串方法
     const MULTI_SUFFIX = ['com.cn','net.cn','org.cn','gov.cn','edu.cn','co.uk','co.jp','com.hk','com.tw','com.au','co.kr','com.sg','com.br','org.uk','ac.cn'];
+    const PROTO_CHARS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+.-';
+    function hasScheme(v) {
+      const i = v.indexOf('://');
+      if (i <= 0 || i > 10) return false;
+      const proto = v.slice(0, i);
+      for (let k = 0; k < proto.length; k++) if (PROTO_CHARS.indexOf(proto.charAt(k)) < 0) return false;
+      return true;
+    }
+    function isIpv4(host) {
+      const p = host.split('.');
+      if (p.length !== 4) return false;
+      return p.every(x => x.length > 0 && x.length < 4 && String(parseInt(x, 10)) === x && parseInt(x, 10) <= 255);
+    }
     function deriveName(raw) {
       let s = (raw || '').trim();
       if (!s) return '';
-      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) s = 'https://' + s;
+      if (!hasScheme(s)) s = 'https://' + s;
       let u;
       try { u = new URL(s); } catch (e) { return ''; }
-      let host = (u.hostname || '').toLowerCase().replace(/^www\./, '');
+      let host = (u.hostname || '').toLowerCase();
+      if (host.indexOf('www.') === 0) host = host.slice(4);
       if (!host) return '';
-      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
+      if (isIpv4(host)) return host;
       const segs = u.pathname.split('/').filter(Boolean);
       // 代码托管站用 用户名/仓库名 更直观
       if (['github.com','gitee.com','gitlab.com','bitbucket.org'].indexOf(host) > -1 && segs.length >= 2) {
@@ -1337,10 +1414,23 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       if (guess) nameInput.value = guess;
     }
 
+    // 真正去访问网站读 <title>，失败就退回域名
+    function readSiteTitle(raw) {
+      let abs = (raw || '').trim();
+      if (!abs) return Promise.resolve('');
+      if (!hasScheme(abs)) abs = 'https://' + abs;
+      return fetch('/api/site-title?url=' + encodeURIComponent(abs))
+        .then(r => r.json())
+        .then(ret => (ret && ret.success && ret.title ? ret.title : ''))
+        .catch(() => '');
+    }
+
     function addBookmark() {
       modalTitle.textContent = '添加新网址';
       bookmarkForm.reset();
       nameAuto = true;
+      if (nameHint) nameHint.textContent = '✨ 填了网址会自动读取网站名称，可手动修改';
+      titleSeq++;
       editCategoryInput.value = '';
       document.getElementById('originalName').value = '';
       document.getElementById('originalUrl').value = '';
@@ -1434,6 +1524,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       modalTitle = document.getElementById('modalTitle');
       bookmarkForm = document.getElementById('bookmarkForm');
       nameInput = document.getElementById('name');
+      nameHint = document.getElementById('nameHint');
       urlInput = document.getElementById('url');
       categoryInput = document.getElementById('category');
       editCategoryInput = document.getElementById('editCategory');
@@ -1451,16 +1542,42 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
 
       // 网址输入后自动补名称；手动改过名称就不再覆盖
-      urlInput.addEventListener('input', syncNameFromUrl);
-      urlInput.addEventListener('paste', () => setTimeout(syncNameFromUrl, 0));
+      const lookupTitle = async () => {
+        if (!nameAuto) return;
+        const raw = urlInput.value.trim();
+        if (!raw) return;
+        const seq = ++titleSeq;
+        nameHint.textContent = '正在读取网站名称…';
+        const title = await readSiteTitle(raw);
+        if (seq !== titleSeq || !nameAuto) return;
+        if (title) {
+          nameInput.value = title;
+          nameHint.textContent = '已读取网站名称，可手动修改';
+        } else {
+          nameHint.textContent = '没读到网站标题，已按域名生成，可手动修改';
+        }
+      };
+      const scheduleLookup = () => {
+        clearTimeout(titleTimer);
+        const raw = urlInput.value.trim();
+        if (!raw) { nameHint.textContent = '✨ 填了网址会自动读取网站名称，可手动修改'; return; }
+        titleTimer = setTimeout(lookupTitle, 700);
+      };
+      urlInput.addEventListener('input', () => { syncNameFromUrl(); scheduleLookup(); });
+      urlInput.addEventListener('paste', () => setTimeout(() => { syncNameFromUrl(); scheduleLookup(); }, 0));
       urlInput.addEventListener('blur', () => {
         const v = urlInput.value.trim();
-        if (v && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(v)) {
+        if (v && !hasScheme(v)) {
           urlInput.value = 'https://' + v;
           syncNameFromUrl();
         }
+        clearTimeout(titleTimer);
+        lookupTitle();
       });
-      nameInput.addEventListener('input', () => { nameAuto = false; });
+      nameInput.addEventListener('input', () => {
+        nameAuto = false;
+        nameHint.textContent = '已手动修改名称';
+      });
       
       const apiDocBtn = document.getElementById('apiDocBtn');
       const apiDocModal = document.getElementById('apiDocModal');
@@ -1684,7 +1801,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         e.preventDefault();
         let name = nameInput.value.trim();
         let url = urlInput.value.trim();
-        if (url && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) url = 'https://' + url;
+        if (url && !hasScheme(url)) url = 'https://' + url;
         if (!name) name = deriveName(url);
         const newCategory = categoryInput.value.trim() || '未分类';
         const oldCategory = editCategoryInput.value || newCategory;
