@@ -1,0 +1,10 @@
+name = "zy"
+main = "worker_home.js"
+compatibility_date = "2026-01-15"
+
+[[kv_namespaces]]
+binding = "BOOKMARKS_KV"
+id = "f18285c333f14aebb89799937bc5142d"
+
+[vars]
+BOOKMARK_PASSWORD = "zaza1991919"

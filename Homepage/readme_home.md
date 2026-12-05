@@ -44,14 +44,16 @@ npx wrangler kv namespace create BOOKMARKS_KV
 
 ### 2. wrangler.toml
 
+仓库里已带一份，线上实际配置如下（Worker 名 `zy`，KV 命名空间 `NAV_KV`，绑定名 `BOOKMARKS_KV`）：
+
 ```toml
-name = "homepage"
+name = "zy"
 main = "worker_home.js"
 compatibility_date = "2026-01-15"
 
 [[kv_namespaces]]
 binding = "BOOKMARKS_KV"
-id = "<YOUR_KV_NAMESPACE_ID>"
+id = "f18285c333f14aebb89799937bc5142d"
 
 [vars]
 BOOKMARK_PASSWORD = "<YOUR_PASSWORD>"
@@ -62,8 +64,11 @@ BOOKMARK_PASSWORD = "<YOUR_PASSWORD>"
 ### 3. 部署
 
 ```bash
+cd Homepage
 npx wrangler deploy
 ```
+
+自定义域名 `zy.1970.qzz.io` 绑在 Worker `zy` 上，部署后会同步生效。注意 wrangler 会用 toml 里的 bindings 覆盖线上设置，加变量或绑定必须同时改 toml，否则会被清掉。
 
 ### 本地调试
 

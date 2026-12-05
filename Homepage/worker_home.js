@@ -418,11 +418,34 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     .glass-dark {
       animation: glowPulse 4s ease-in-out infinite;
     }
+    /* 自适应卡片网格：按可用宽度自动排布列数，宽屏不留大片空白 */
+    .cards-grid {
+      display: grid;
+      gap: 12px;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    }
+    @media (min-width: 640px) {
+      .cards-grid {
+        gap: 14px;
+        grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+      }
+    }
+    @media (min-width: 1280px) {
+      .cards-grid {
+        grid-template-columns: repeat(auto-fill, minmax(214px, 1fr));
+      }
+    }
+    @media (min-width: 1800px) {
+      .cards-grid {
+        gap: 16px;
+        grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
+      }
+    }
   </style>
 </head>
 <body class="min-h-screen bg-gradient-to-br from-blue-50 via-slate-50 to-indigo-50 dark:from-black dark:via-slate-950 dark:to-black text-slate-800 dark:text-white bg-fixed">
   <header class="glass dark:glass-dark sticky top-0 z-50 px-3 py-2.5 mb-4 shadow-sm no-tap">
-    <div class="max-w-7xl mx-auto flex justify-between items-center">
+    <div class="w-full mx-auto flex justify-between items-center">
       <h1 class="text-[clamp(1.1rem,3vw,1.6rem)] font-bold text-primary flex items-center gap-2">
         <i class="fa fa-link text-lg"></i> 我的专属网址导航
       </h1>
@@ -444,7 +467,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     </div>
   </header>
 
-  <div class="max-w-7xl mx-auto px-3 mb-5 overflow-x-auto pb-2">
+  <div class="w-full mx-auto px-3 sm:px-5 lg:px-8 mb-5 overflow-x-auto pb-2">
     <div id="categoryFilter" class="flex gap-2 whitespace-nowrap w-max">
       <button class="category-tag active px-3 py-2 rounded-full glass dark:glass-dark hover:bg-primary/10 no-tap text-sm min-w-[70px] text-center" data-category="all">
         全部
@@ -452,7 +475,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     </div>
   </div>
 
-  <main class="max-w-7xl mx-auto px-3 mb-10">
+  <main class="w-full mx-auto px-3 sm:px-5 lg:px-8 mb-10">
     <div id="bookmarkList" class="space-y-5">
       <div class="flex items-center justify-center h-36 text-gray-500 dark:text-gray-400">
         <i class="fa fa-spinner fa-spin mr-3 text-xl"></i> 加载常用网址中...
@@ -823,7 +846,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
             <h2 class="text-lg font-bold mb-3 flex items-center gap-2">
               <i class="fa fa-folder text-primary"></i> \${cat}（\${items.length}个）
             </h2>
-            <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-3">
+            <div class="cards-grid">
         \`;
         items.forEach(item => {
           const cardBg = getRandomCardBg();
