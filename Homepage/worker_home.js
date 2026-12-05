@@ -775,6 +775,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站名称</label>
           <input type="text" id="name" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：百度、GitHub">
+          <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">✨ 填了网址会自动生成名称，可手动修改</p>
         </div>
         <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站地址</label>
@@ -943,6 +944,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     ];
     let bookmarkList, categoryFilter, addBtn, closeBtn, modal, modalTitle, bookmarkForm;
     let nameInput, urlInput, categoryInput, editCategoryInput, isEditingInput;
+    let nameAuto = true;
     let categoryDropdown, categoryDropdownItems;
     let themeToggle, logoutBtn;
     let deleteModal, closeDeleteBtn, deleteNameInput;
@@ -1039,7 +1041,19 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         const list = bookmarks.filter(i => (i.category || '未分类') === category);
         const sorted = names.map(n => list.find(i => i.name === n)).filter(Boolean);
         list.forEach(i => { if (!names.includes(i.name)) sorted.push(i); });
-        bookmarks = bookmarks.filter(i => (i.category || '未分类') !== category).concat(sorted);
+        // 就地替换该分类的元素，保持分类在全局数组中的位置不变
+        const queue = sorted.slice();
+        bookmarks = bookmarks.map(item => {
+          if ((item.category || '未分类') !== category) return item;
+          return queue.shift() || item;
+        });
+        // 同步本地缓存，避免刷新后被 5 分钟的旧缓存覆盖
+        try {
+          localStorage.setItem('bookmarks_all', JSON.stringify(bookmarks));
+          localStorage.setItem('bookmarks_all_timestamp', String(Date.now()));
+          localStorage.removeItem('bookmarks_' + category);
+          localStorage.removeItem('bookmarks_' + category + '_timestamp');
+        } catch (e) {}
         return true;
       } catch (err) {
         alert('保存排序失败：' + err.message);
@@ -1278,7 +1292,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           html += '</div>';
           html += '<div class="card-actions flex items-center gap-0.5 shrink-0">';
           html += '<button class="top-btn text-gray-500 dark:text-gray-400 hover:text-primary p-1 rounded no-tap relative z-20" title="置顶" data-name="' + esc(name) + '" data-category="' + esc(catName) + '"><i class="fa fa-arrow-up text-xs"></i></button>';
-          html += '<button class="open-btn text-primary hover:opacity-70 p-1 rounded no-tap relative z-20" title="打开链接" data-url="' + esc(link) + '"><i class="fa fa-external-link text-xs"></i></button>';
+          html += '<button class="copy-btn text-gray-500 dark:text-gray-400 hover:text-primary p-1 rounded no-tap relative z-20" title="复制链接" data-url="' + esc(link) + '"><i class="fa fa-copy text-xs"></i></button>';
           html += '<button class="edit-btn text-secondary hover:text-primary p-1 rounded no-tap relative z-20" title="编辑" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-pencil text-xs"></i></button>';
           html += '<button class="delete-btn text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300 p-1 rounded no-tap relative z-20" title="删除" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-trash text-xs"></i></button>';
           html += '</div>';
@@ -1292,9 +1306,41 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       bookmarkList.innerHTML = html;
     }
 
+    // 从网址推断一个可读名称（用户仍可手动改）
+    const MULTI_SUFFIX = ['com.cn','net.cn','org.cn','gov.cn','edu.cn','co.uk','co.jp','com.hk','com.tw','com.au','co.kr','com.sg','com.br','org.uk','ac.cn'];
+    function deriveName(raw) {
+      let s = (raw || '').trim();
+      if (!s) return '';
+      if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(s)) s = 'https://' + s;
+      let u;
+      try { u = new URL(s); } catch (e) { return ''; }
+      let host = (u.hostname || '').toLowerCase().replace(/^www\./, '');
+      if (!host) return '';
+      if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
+      const segs = u.pathname.split('/').filter(Boolean);
+      // 代码托管站用 用户名/仓库名 更直观
+      if (['github.com','gitee.com','gitlab.com','bitbucket.org'].indexOf(host) > -1 && segs.length >= 2) {
+        return segs[0] + '/' + segs[1];
+      }
+      const parts = host.split('.');
+      if (parts.length > 2) {
+        const tail2 = parts.slice(-2).join('.');
+        if (MULTI_SUFFIX.indexOf(tail2) > -1 && parts.length > 3) return parts.slice(0, -3).join('.');
+        return parts.slice(0, -2).join('.') || host;
+      }
+      return parts[0] || host;
+    }
+
+    function syncNameFromUrl() {
+      if (!nameAuto) return;
+      const guess = deriveName(urlInput.value);
+      if (guess) nameInput.value = guess;
+    }
+
     function addBookmark() {
       modalTitle.textContent = '添加新网址';
       bookmarkForm.reset();
+      nameAuto = true;
       editCategoryInput.value = '';
       document.getElementById('originalName').value = '';
       document.getElementById('originalUrl').value = '';
@@ -1306,6 +1352,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
 
     function editBookmark(name, url, category) {
       modalTitle.textContent = '编辑网址';
+      nameAuto = false;
       nameInput.value = name;
       urlInput.value = url;
       categoryInput.value = category;
@@ -1334,7 +1381,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         data.forEach(it => {
           if (!it || !it.url) return;
           const cat = it.category || '未分类';
-          (out[cat] = out[cat] || []).push({ name: it.name || it.url, url: it.url });
+          (out[cat] = out[cat] || []).push({ name: it.name || deriveName(it.url) || it.url, url: it.url });
         });
         return out;
       }
@@ -1402,6 +1449,18 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       deleteUrlInput = document.getElementById('deleteUrl');
       deleteCategoryInput = document.getElementById('deleteCategory');
       confirmDeleteBtn = document.getElementById('confirmDeleteBtn');
+
+      // 网址输入后自动补名称；手动改过名称就不再覆盖
+      urlInput.addEventListener('input', syncNameFromUrl);
+      urlInput.addEventListener('paste', () => setTimeout(syncNameFromUrl, 0));
+      urlInput.addEventListener('blur', () => {
+        const v = urlInput.value.trim();
+        if (v && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(v)) {
+          urlInput.value = 'https://' + v;
+          syncNameFromUrl();
+        }
+      });
+      nameInput.addEventListener('input', () => { nameAuto = false; });
       
       const apiDocBtn = document.getElementById('apiDocBtn');
       const apiDocModal = document.getElementById('apiDocModal');
@@ -1543,16 +1602,16 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           return;
         }
         const topBtn = e.target.closest('.top-btn');
-        const openBtn = e.target.closest('.open-btn');
+        const copyBtn = e.target.closest('.copy-btn');
         const editBtn = e.target.closest('.edit-btn');
         const deleteBtn = e.target.closest('.delete-btn');
         const card = e.target.closest('.glass, .glass-dark');
         if (topBtn) {
           e.stopPropagation();
           pinToTop(topBtn.dataset.name, topBtn.dataset.category);
-        } else if (openBtn) {
+        } else if (copyBtn) {
           e.stopPropagation();
-          window.open(openBtn.dataset.url, '_blank', 'noopener noreferrer');
+          copyText(copyBtn.dataset.url);
         } else if (editBtn) {
           e.stopPropagation();
           editBookmark(editBtn.dataset.name, editBtn.dataset.url, editBtn.dataset.category);
@@ -1560,14 +1619,16 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           e.stopPropagation();
           showDeleteModal(deleteBtn.dataset.name, deleteBtn.dataset.url, deleteBtn.dataset.category);
         } else if (card) {
+          if (Date.now() - lastDragAt < 300) return; // 刚拖拽完不触发跳转
           const url = card.dataset.url;
-          if (url) copyText(url);
+          if (url) window.open(url, '_blank', 'noopener,noreferrer');
         }
       });
 
       // 拖拽排序（桌面端鼠标拖，手机端用置顶按钮）
       let dragEl = null;
       let dragCat = null;
+      let lastDragAt = 0;
       bookmarkList.addEventListener('dragstart', (e) => {
         const card = e.target.closest('[draggable="true"]');
         if (!card) return;
@@ -1580,6 +1641,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       bookmarkList.addEventListener('dragend', () => {
         dragEl = null;
         dragCat = null;
+        lastDragAt = Date.now();
         bookmarkList.querySelectorAll('.card-dragging').forEach(el => el.classList.remove('card-dragging'));
         bookmarkList.querySelectorAll('.card-drop-target').forEach(el => el.classList.remove('card-drop-target'));
       });
@@ -1620,8 +1682,10 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
 
       bookmarkForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const name = nameInput.value.trim();
-        const url = urlInput.value.trim();
+        let name = nameInput.value.trim();
+        let url = urlInput.value.trim();
+        if (url && !/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(url)) url = 'https://' + url;
+        if (!name) name = deriveName(url);
         const newCategory = categoryInput.value.trim() || '未分类';
         const oldCategory = editCategoryInput.value || newCategory;
         const isEditing = isEditingInput.value === 'true';
