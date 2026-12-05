@@ -444,24 +444,25 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
   </style>
 </head>
 <body class="min-h-screen bg-gradient-to-br from-blue-50 via-slate-50 to-indigo-50 dark:from-black dark:via-slate-950 dark:to-black text-slate-800 dark:text-white bg-fixed">
-  <header class="glass dark:glass-dark sticky top-0 z-50 px-3 py-2.5 mb-4 shadow-sm no-tap">
-    <div class="w-full mx-auto flex justify-between items-center">
-      <h1 class="text-[clamp(1.1rem,3vw,1.6rem)] font-bold text-primary flex items-center gap-2">
-        <i class="fa fa-link text-lg"></i> 我的专属网址导航
+  <header class="glass dark:glass-dark sticky top-0 z-50 px-3 sm:px-5 py-2.5 mb-3 shadow-sm no-tap">
+    <div class="w-full mx-auto flex items-center justify-between gap-2">
+      <h1 class="min-w-0 flex items-center gap-2 font-bold text-primary">
+        <i class="fa fa-link text-base sm:text-lg shrink-0"></i>
+        <span class="truncate leading-tight text-[clamp(1.05rem,2.4vw,1.45rem)]">我的导航</span>
       </h1>
-      <div class="flex items-center gap-2 md:gap-3 flex-wrap">
-        <button id="themeToggle" class="text-gray-600 dark:text-gray-300 hover:text-primary dark:hover:text-primary text-lg transition-colors no-tap">
+      <div class="flex items-center gap-1.5 sm:gap-2 shrink-0">
+        <button id="themeToggle" class="w-9 h-9 sm:w-10 sm:h-10 rounded-full flex items-center justify-center bg-gray-100 dark:bg-slate-700 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-slate-600 transition-colors no-tap" title="切换主题">
           <i class="fa fa-moon-o dark:hidden"></i>
           <i class="fa fa-sun-o hidden dark:inline"></i>
         </button>
-        <button id="apiDocBtn" class="bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 px-3 py-1.5 rounded-full flex items-center gap-1.5 hover:bg-gray-200 dark:hover:bg-slate-600 transition-all text-sm">
-          <i class="fa fa-code text-sm"></i> API
+        <button id="apiDocBtn" class="w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-slate-600 transition-colors text-sm no-tap" title="接口文档">
+          <i class="fa fa-code text-sm"></i><span class="hidden sm:inline ml-1.5">API</span>
         </button>
-        <button id="logoutBtn" class="bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-300 px-3 py-1.5 rounded-full flex items-center gap-1.5 hover:bg-red-200 dark:hover:bg-red-900/50 transition-all text-sm">
-          <i class="fa fa-sign-out text-sm"></i> 退出
+        <button id="logoutBtn" class="w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors text-sm no-tap" title="退出登录">
+          <i class="fa fa-sign-out text-sm"></i><span class="hidden sm:inline ml-1.5">退出</span>
         </button>
-        <button id="addBtn" class="bg-primary text-white px-3 py-1.5 rounded-full flex items-center gap-1.5 shadow-lg hover:opacity-90 transition-all text-sm">
-          <i class="fa fa-plus text-sm"></i> 添加
+        <button id="addBtn" class="w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center bg-primary text-white shadow-md hover:opacity-90 transition-all text-sm no-tap" title="添加网址">
+          <i class="fa fa-plus text-sm"></i><span class="hidden sm:inline ml-1.5">添加</span>
         </button>
       </div>
     </div>
@@ -851,7 +852,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         items.forEach(item => {
           const cardBg = getRandomCardBg();
           const itemId = 'bookmark-' + item.name.replace(/\W/g, '') + '-' + item.url.replace(/\W/g, '');
-          html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer" style="background: ' + cardBg + '" data-id="' + itemId + '" data-url="' + item.url + '">';
+          html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer overflow-hidden" style="background: ' + cardBg + '" data-id="' + itemId + '" data-url="' + item.url + '">';
           html += '<div class="flex flex-col h-full relative z-10">';
           html += '<div class="flex items-center justify-between mb-2">';
           html += '<div class="flex items-center gap-2 flex-1">';
@@ -870,7 +871,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           html += '</button>';
           html += '</div>';
           html += '</div>';
-          html += '<div class="text-[10px] sm:text-xs text-gray-600 dark:text-gray-300 break-all hover:text-primary transition-colors mb-2 flex-1">' + item.url + '</div>';
+          html += '<div class="text-[10px] sm:text-xs text-gray-600 dark:text-gray-300 truncate hover:text-primary transition-colors mb-1.5" title="' + item.url + '">' + item.url + '</div>';
           html += '</div>';
           html += '</div>';
         });
