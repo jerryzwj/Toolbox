@@ -298,13 +298,15 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         const bookmarks = bookmarksStr ? JSON.parse(bookmarksStr) : [];
 
         const newBookmarks = bookmarks.filter(item => !(item.name === name && item.url === url));
-        await env.BOOKMARKS_KV.put(`bookmarks:${cat}`, JSON.stringify(newBookmarks));
-
         if (newBookmarks.length === 0) {
+          // 分类空了：直接删键，不留空数组
+          await env.BOOKMARKS_KV.delete(`bookmarks:${cat}`);
           const categoriesStr = await env.BOOKMARKS_KV.get('bookmarks:categories');
           let categories = categoriesStr ? JSON.parse(categoriesStr) : [];
           categories = categories.filter(c => c !== cat);
           await env.BOOKMARKS_KV.put('bookmarks:categories', JSON.stringify(categories));
+        } else {
+          await env.BOOKMARKS_KV.put(`bookmarks:${cat}`, JSON.stringify(newBookmarks));
         }
 
         return new Response(JSON.stringify({ success: true }), {
@@ -394,6 +396,47 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         categories = [...new Set(categories)].sort();
         await env.BOOKMARKS_KV.put('bookmarks:categories', JSON.stringify(categories));
         return new Response(JSON.stringify({ success: true, added, skipped, categories }), {
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ success: false, msg: err.message }), {
+          status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      }
+    }
+
+    // 8. 清理空分类：删掉值为 [] 的 bookmarks:xxx 键，并重建分类列表
+    if (path === '/api/cleanup-empty' && request.method === 'POST') {
+      try {
+        let cursor = undefined;
+        const removed = [];
+        const alive = [];
+        do {
+          const page = await env.BOOKMARKS_KV.list({ prefix: 'bookmarks:', cursor });
+          for (const k of page.keys) {
+            if (k.name === 'bookmarks:categories') continue;
+            const cat = k.name.slice('bookmarks:'.length);
+            const raw = await env.BOOKMARKS_KV.get(k.name);
+            let arr = null;
+            try { arr = raw ? JSON.parse(raw) : null; } catch (e) { arr = null; }
+            if (!Array.isArray(arr) || arr.length === 0) {
+              await env.BOOKMARKS_KV.delete(k.name);
+              removed.push(cat);
+            } else {
+              alive.push(cat);
+            }
+          }
+          cursor = page.list_complete ? undefined : page.cursor;
+        } while (cursor);
+
+        const categoriesStr = await env.BOOKMARKS_KV.get('bookmarks:categories');
+        let categories = categoriesStr ? JSON.parse(categoriesStr) : [];
+        categories = categories.filter(c => alive.includes(c));
+        alive.forEach(c => { if (!categories.includes(c)) categories.push(c); });
+        categories = [...new Set(categories)].sort();
+        await env.BOOKMARKS_KV.put('bookmarks:categories', JSON.stringify(categories));
+
+        return new Response(JSON.stringify({ success: true, removed, categories }), {
           headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
         });
       } catch (err) {
@@ -875,6 +918,13 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
             <i class="fa fa-upload mr-1.5"></i>选择文件导入
           </button>
           <p id="importTip" class="text-xs text-gray-500 dark:text-gray-400 mt-2"></p>
+        </div>
+        <div class="border-t border-gray-200 dark:border-slate-700 pt-4">
+          <p class="text-gray-600 dark:text-gray-300 mb-2">清掉分类被删空后残留的 KV 空键。</p>
+          <button id="cleanupBtn" class="w-full bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 py-2.5 rounded-lg hover:bg-gray-200 dark:hover:bg-slate-600 transition-all no-tap">
+            <i class="fa fa-broom mr-1.5"></i>清理空分类
+          </button>
+          <p id="cleanupTip" class="text-xs text-gray-500 dark:text-gray-400 mt-2"></p>
         </div>
       </div>
     </div>
@@ -1367,6 +1417,8 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       const importBtn = document.getElementById('importBtn');
       const importFile = document.getElementById('importFile');
       const importTip = document.getElementById('importTip');
+      const cleanupBtn = document.getElementById('cleanupBtn');
+      const cleanupTip = document.getElementById('cleanupTip');
 
       initTheme();
       themeToggle.addEventListener('click', toggleTheme);
@@ -1427,6 +1479,25 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           importTip.textContent = '导入失败：' + err.message;
         } finally {
           importFile.value = '';
+        }
+      });
+
+      cleanupBtn.addEventListener('click', async () => {
+        if (!confirm('将永久删除所有值为空的分类键，继续？')) return;
+        cleanupTip.textContent = '清理中…';
+        try {
+          const res = await fetch('/api/cleanup-empty', { method: 'POST' });
+          const ret = await res.json();
+          if (!ret.success) throw new Error(ret.msg || '清理失败');
+          cleanupTip.textContent = ret.removed.length
+            ? '已清理 ' + ret.removed.length + ' 个空分类：' + ret.removed.join('、')
+            : '没有发现空分类';
+          localStorage.removeItem('bookmarks_all');
+          localStorage.removeItem('bookmarks_all_timestamp');
+          await refreshBookmarks();
+          renderView();
+        } catch (err) {
+          cleanupTip.textContent = '清理失败：' + err.message;
         }
       });
 

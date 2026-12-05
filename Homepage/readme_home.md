@@ -209,6 +209,16 @@ Cookie 属性：`Max-Age=86400; Path=/; HttpOnly; SameSite=Strict; Secure`。
 
 `mode=merge` 追加并跳过同名或同 URL 的重复项；`mode=replace` 先清空全部书签再写入。返回 `{success, added, skipped, categories}`。
 
+### `POST /api/cleanup-empty`
+
+清扫分类被删空后残留的 `bookmarks:xxx` 空键（值为 `[]`），并按现存非空键重建 `bookmarks:categories`。返回被清理的分类名列表。
+
+```json
+{ "success": true, "removed": ["Workers", "docker"], "categories": ["云服务", "工具"] }
+```
+
+删除最后一本书签时接口已直接 `delete` 掉该键，这个接口只用于清理历史遗留。
+
 ### `POST /auth-login`
 
 ```json
