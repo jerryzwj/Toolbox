@@ -292,49 +292,40 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     @layer utilities {
       .glass {
         backdrop-filter: blur(12px);
-        border: 1px solid rgba(255, 255, 255, 0.4);
+        border: 0;
         border-radius: 16px;
         background: rgba(255, 255, 255, 0.95);
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
       }
       .glass-dark {
         backdrop-filter: blur(12px);
-        border: 1px solid rgba(138, 43, 226, 0.4);
+        border: 0;
         border-radius: 16px;
         background: rgba(17, 24, 39, 0.95);
-        box-shadow: 
-          0 0 30px rgba(138, 43, 226, 0.3),
-          inset 0 1px 0 rgba(255, 255, 255, 0.1),
-          0 8px 32px rgba(0, 0, 0, 0.15);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
         transition: all 0.3s ease;
       }
       .glass-dark:hover {
-        box-shadow: 
-          0 0 40px rgba(138, 43, 226, 0.5),
-          inset 0 1px 0 rgba(255, 255, 255, 0.15),
-          0 12px 40px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
       }
       .modal-glass {
         backdrop-filter: blur(20px);
-        border: 1px solid rgba(138, 43, 226, 0.2);
+        border: 0;
         border-radius: 16px;
         background: rgba(255, 255, 255, 0.95);
-        box-shadow: 0 8px 32px rgba(0, 0, 0, 0.08);
+        box-shadow: 0 12px 36px rgba(15, 23, 42, 0.12);
       }
       .dark .modal-glass {
-        background: rgba(17, 24, 39, 0.95);
-        border: 1px solid rgba(138, 43, 226, 0.4);
-        box-shadow: 
-          0 0 40px rgba(138, 43, 226, 0.4),
-          inset 0 1px 0 rgba(255, 255, 255, 0.1),
-          0 8px 32px rgba(0, 0, 0, 0.15);
+        background: rgba(17, 24, 39, 0.97);
+        border: 0;
+        box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55);
       }
       .category-dropdown {
         max-height: 180px;
         overflow-y: auto;
         z-index: 100;
-        border: 1px solid rgba(138, 43, 226, 0.3);
-        box-shadow: 0 0 20px rgba(138, 43, 226, 0.2);
+        border: 0;
+        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
       }
       .category-dropdown-item {
         transition: all 0.15s ease;
@@ -352,10 +343,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       }
       .card-hover:hover {
         @apply md:translate-y-custom-4px;
-        box-shadow: 
-          0 0 30px rgba(138, 43, 226, 0.3),
-          inset 0 1px 0 rgba(255, 255, 255, 0.1),
-          0 12px 40px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 14px 30px rgba(0, 0, 0, 0.4);
       }
       .category-tag {
         transition: all 0.2s ease;
@@ -364,7 +352,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         background: linear-gradient(135deg, #165DFF, #8a2be2);
         color: white;
         box-shadow: 0 4px 15px rgba(138, 43, 226, 0.4);
-        border: 1px solid rgba(138, 43, 226, 0.5);
+        border: 0;
       }
       .no-tap {
         -webkit-tap-highlight-color: transparent;
@@ -421,20 +409,14 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     }
     @keyframes glowPulse {
       0%, 100% {
-        box-shadow: 
-          0 0 30px rgba(138, 43, 226, 0.3),
-          inset 0 1px 0 rgba(255, 255, 255, 0.1),
-          0 8px 32px rgba(0, 0, 0, 0.15);
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
       }
       50% {
-        box-shadow: 
-          0 0 40px rgba(138, 43, 226, 0.5),
-          inset 0 1px 0 rgba(255, 255, 255, 0.15),
-          0 12px 40px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
       }
     }
     .glass-dark {
-      animation: glowPulse 3s ease-in-out infinite;
+      animation: glowPulse 4s ease-in-out infinite;
     }
   </style>
 </head>
@@ -503,7 +485,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         <div class="relative">
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">分类（必填）</label>
           <input type="text" id="category" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：工具类、影音类、编程类">
-          <div id="categoryDropdown" class="category-dropdown absolute left-0 right-0 mt-1 rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-slate-800 hidden">
+          <div id="categoryDropdown" class="category-dropdown absolute left-0 right-0 mt-1 rounded-lg bg-white dark:bg-slate-800 hidden">
             <div id="categoryDropdownItems" class="p-2 space-y-1"></div>
           </div>
           <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">💡 可直接选择已有分类，或输入新分类</p>
