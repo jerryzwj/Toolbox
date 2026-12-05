@@ -515,6 +515,8 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       position: sticky;
       top: 62px;
       z-index: 20;
+      width: fit-content;
+      max-width: 100%;
       padding: 6px 12px 6px 6px;
       margin-left: -6px;
       border-radius: 10px;
@@ -544,6 +546,20 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     .toast.show {
       opacity: 1;
       transform: translate(-50%, 0);
+    }
+    /* 桌面端操作图标平时淡出，悬停卡片才亮起，卡片更干净 */
+    .card-actions {
+      opacity: 0.45;
+      transition: opacity .15s ease;
+    }
+    .category-group .glass:hover .card-actions,
+    .category-group .glass-dark:hover .card-actions {
+      opacity: 1;
+    }
+    @media (hover: none) {
+      .card-actions {
+        opacity: 0.9;
+      }
     }
   </style>
 </head>
@@ -1030,7 +1046,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           html += '</div>';
           html += '<h3 class="font-bold text-xs sm:text-sm truncate" title="' + esc(name) + '">' + esc(name) + '</h3>';
           html += '</div>';
-          html += '<div class="flex items-center gap-0.5 shrink-0">';
+          html += '<div class="card-actions flex items-center gap-0.5 shrink-0">';
           html += '<button class="open-btn text-primary hover:opacity-70 p-1 rounded no-tap relative z-20" title="打开链接" data-url="' + esc(link) + '"><i class="fa fa-external-link text-xs"></i></button>';
           html += '<button class="edit-btn text-secondary hover:text-primary p-1 rounded no-tap relative z-20" title="编辑" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-pencil text-xs"></i></button>';
           html += '<button class="delete-btn text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300 p-1 rounded no-tap relative z-20" title="删除" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-trash text-xs"></i></button>';
