@@ -317,6 +317,92 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       }
     }
 
+    // 5. 排序：按传入的名称顺序重排某个分类
+    if (path === '/api/reorder-bookmarks' && request.method === 'POST') {
+      try {
+        const { category, order } = await request.json();
+        const cat = category || '未分类';
+        if (!Array.isArray(order)) throw new Error('order 必须是名称数组');
+        const bookmarksStr = await env.BOOKMARKS_KV.get(`bookmarks:${cat}`);
+        const list = bookmarksStr ? JSON.parse(bookmarksStr) : [];
+        const map = new Map(list.map(i => [i.name, i]));
+        const next = [];
+        order.forEach(n => {
+          if (map.has(n)) { next.push(map.get(n)); map.delete(n); }
+        });
+        map.forEach(v => next.push(v));
+        await env.BOOKMARKS_KV.put(`bookmarks:${cat}`, JSON.stringify(next));
+        return new Response(JSON.stringify({ success: true, count: next.length }), {
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ success: false, msg: err.message }), {
+          status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      }
+    }
+
+    // 6. 导出全部数据
+    if (path === '/api/export' && request.method === 'GET') {
+      const categoriesStr = await env.BOOKMARKS_KV.get('bookmarks:categories');
+      const categories = categoriesStr ? JSON.parse(categoriesStr) : [];
+      const bookmarksMap = {};
+      for (const cat of categories) {
+        const s = await env.BOOKMARKS_KV.get(`bookmarks:${cat}`);
+        bookmarksMap[cat] = s ? JSON.parse(s) : [];
+      }
+      const body = JSON.stringify({ exported_at: new Date().toISOString(), categories, bookmarks: bookmarksMap }, null, 2);
+      return new Response(body, {
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="nav-backup.json"',
+          'Access-Control-Allow-Origin': '*'
+        }
+      });
+    }
+
+    // 7. 导入（mode=merge 合并，mode=replace 先清空再导入）
+    if (path === '/api/import' && request.method === 'POST') {
+      try {
+        const { payload, mode } = await request.json();
+        if (!payload || typeof payload !== 'object') throw new Error('payload 格式不正确');
+        let categoriesStr = await env.BOOKMARKS_KV.get('bookmarks:categories');
+        let categories = categoriesStr ? JSON.parse(categoriesStr) : [];
+        if (mode === 'replace') {
+          for (const old of categories) await env.BOOKMARKS_KV.delete(`bookmarks:${old}`);
+          categories = [];
+        }
+        let added = 0, skipped = 0;
+        for (const [rawCat, items] of Object.entries(payload)) {
+          const cat = String(rawCat || '').trim() || '未分类';
+          if (!Array.isArray(items) || items.length === 0) continue;
+          const s = await env.BOOKMARKS_KV.get(`bookmarks:${cat}`);
+          const list = s ? JSON.parse(s) : [];
+          for (const it of items) {
+            const name = it && it.name ? String(it.name).trim() : '';
+            const link = it && it.url ? String(it.url).trim() : '';
+            if (!link) continue;
+            if (list.some(x => x.name === name) || list.some(x => x.url === link)) { skipped++; continue; }
+            list.push({ name: name || link, url: link });
+            added++;
+          }
+          if (list.length) {
+            await env.BOOKMARKS_KV.put(`bookmarks:${cat}`, JSON.stringify(list));
+            if (!categories.includes(cat)) categories.push(cat);
+          }
+        }
+        categories = [...new Set(categories)].sort();
+        await env.BOOKMARKS_KV.put('bookmarks:categories', JSON.stringify(categories));
+        return new Response(JSON.stringify({ success: true, added, skipped, categories }), {
+          headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      } catch (err) {
+        return new Response(JSON.stringify({ success: false, msg: err.message }), {
+          status: 400, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' }
+        });
+      }
+    }
+
     // ===================== 前端页面：移除所有书签操作密码输入框 =====================
     const htmlContent = `
 <!DOCTYPE html>
@@ -561,6 +647,18 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         opacity: 0.9;
       }
     }
+    /* 拖拽排序状态 */
+    .card-dragging {
+      opacity: .4;
+    }
+    .card-drop-target {
+      outline: 2px dashed #165DFF;
+      outline-offset: 2px;
+    }
+    .cat-toggle .fa-chevron-down,
+    .cat-toggle .fa-chevron-right {
+      transition: transform .2s ease;
+    }
   </style>
 </head>
 <body class="min-h-screen bg-gradient-to-br from-blue-50 via-slate-50 to-indigo-50 dark:from-black dark:via-slate-950 dark:to-black text-slate-800 dark:text-white bg-fixed">
@@ -577,6 +675,9 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         </button>
         <button id="apiDocBtn" class="w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-slate-600 transition-colors text-sm no-tap" title="接口文档">
           <i class="fa fa-code text-sm"></i><span class="hidden sm:inline ml-1.5">API</span>
+        </button>
+        <button id="dataBtn" class="w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-slate-600 transition-colors text-sm no-tap" title="导入导出">
+          <i class="fa fa-database text-sm"></i><span class="hidden sm:inline ml-1.5">数据</span>
         </button>
         <button id="logoutBtn" class="w-9 h-9 sm:w-auto sm:h-10 sm:px-3.5 rounded-full flex items-center justify-center bg-red-100 dark:bg-red-900/30 text-red-600 dark:text-red-300 hover:bg-red-200 dark:hover:bg-red-900/50 transition-colors text-sm no-tap" title="退出登录">
           <i class="fa fa-sign-out text-sm"></i><span class="hidden sm:inline ml-1.5">退出</span>
@@ -742,6 +843,43 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     </div>
   </div>
 
+  <div id="dataModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-102 hidden backdrop-blur-sm no-tap">
+    <div class="modal-glass w-[94%] max-w-md p-5 shadow-2xl">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-lg font-bold text-primary flex items-center gap-2">
+          <i class="fa fa-database"></i> 数据备份
+        </h2>
+        <button id="closeDataBtn" class="text-gray-600 dark:text-gray-300 hover:text-primary text-lg transition-colors no-tap">
+          <i class="fa fa-times"></i>
+        </button>
+      </div>
+      <div class="space-y-5 text-sm">
+        <div>
+          <p class="text-gray-600 dark:text-gray-300 mb-2">把全部分类与书签导出成 JSON 文件，存一份在本地。</p>
+          <button id="exportBtn" class="w-full bg-primary text-white py-2.5 rounded-lg shadow-md hover:opacity-90 transition-all no-tap">
+            <i class="fa fa-download mr-1.5"></i>导出 JSON
+          </button>
+        </div>
+        <div class="border-t border-gray-200 dark:border-slate-700 pt-4">
+          <p class="text-gray-600 dark:text-gray-300 mb-2">支持导入本页导出的 JSON，或浏览器导出的书签 HTML。</p>
+          <div class="flex items-center gap-4 mb-3 text-gray-700 dark:text-gray-200">
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="radio" name="importMode" value="merge" checked> 合并（跳过重复）
+            </label>
+            <label class="flex items-center gap-1.5 cursor-pointer">
+              <input type="radio" name="importMode" value="replace"> 覆盖（先清空）
+            </label>
+          </div>
+          <input id="importFile" type="file" accept=".json,.html,.htm" class="hidden">
+          <button id="importBtn" class="w-full bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 py-2.5 rounded-lg hover:bg-gray-200 dark:hover:bg-slate-600 transition-all no-tap">
+            <i class="fa fa-upload mr-1.5"></i>选择文件导入
+          </button>
+          <p id="importTip" class="text-xs text-gray-500 dark:text-gray-400 mt-2"></p>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script>
     let bookmarks = [];
     let allCategories = [];
@@ -828,6 +966,44 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         list = list.filter(i => ((i.name || '') + ' ' + (i.url || '')).toLowerCase().includes(k));
       }
       renderBookmarks(list);
+    }
+
+    // 分类折叠状态（记在本地）
+    function getCollapsed() {
+      try { return JSON.parse(localStorage.getItem('nav_collapsed') || '{}'); } catch (e) { return {}; }
+    }
+    function setCollapsed(map) {
+      try { localStorage.setItem('nav_collapsed', JSON.stringify(map)); } catch (e) {}
+    }
+
+    // 提交新的分类内顺序
+    async function saveOrder(category, names) {
+      try {
+        const res = await fetch('/api/reorder-bookmarks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ category, order: names })
+        });
+        const ret = await res.json();
+        if (!ret.success) { alert(ret.msg || '保存排序失败'); return false; }
+        const list = bookmarks.filter(i => (i.category || '未分类') === category);
+        const sorted = names.map(n => list.find(i => i.name === n)).filter(Boolean);
+        list.forEach(i => { if (!names.includes(i.name)) sorted.push(i); });
+        bookmarks = bookmarks.filter(i => (i.category || '未分类') !== category).concat(sorted);
+        return true;
+      } catch (err) {
+        alert('保存排序失败：' + err.message);
+        return false;
+      }
+    }
+
+    async function pinToTop(name, category) {
+      const list = bookmarks
+        .filter(i => (i.category || '未分类') === category)
+        .map(i => i.name);
+      const next = [name].concat(list.filter(n => n !== name));
+      const ok = await saveOrder(category, next);
+      if (ok) { renderView(); showToast('已置顶'); }
     }
 
     function getRandomCardBg() {
@@ -1022,14 +1198,18 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         groupedBookmarks[filteredCategory] = renderData;
       }
       let html = '';
+      const collapsedMap = getCollapsed();
+      const searching = keyword.trim().length > 0;
       Object.keys(groupedBookmarks).forEach(cat => {
         const items = groupedBookmarks[cat];
+        const collapsed = !searching && !!collapsedMap[cat];
         html += \`
           <div class="category-group">
-            <h2 class="text-lg font-bold mb-3 flex items-center gap-2">
+            <h2 class="cat-toggle cursor-pointer text-lg font-bold mb-3 flex items-center gap-2" data-cat="\${esc(cat)}">
               <i class="fa fa-folder text-primary"></i> \${esc(cat)}（\${items.length}个）
+              <i class="fa \${collapsed ? 'fa-chevron-right' : 'fa-chevron-down'} ml-auto text-xs opacity-70"></i>
             </h2>
-            <div class="cards-grid">
+            <div class="cards-grid \${collapsed ? 'hidden' : ''}" data-cat="\${esc(cat)}">
         \`;
         items.forEach(item => {
           const cardBg = getRandomCardBg();
@@ -1037,7 +1217,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           const link = item.url || '';
           const catName = item.category || '未分类';
           const firstChar = esc(name.charAt(0).toUpperCase());
-          html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer overflow-hidden" style="background: ' + cardBg + '" data-url="' + esc(link) + '">';
+          html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer overflow-hidden" draggable="true" style="background: ' + cardBg + '" data-url="' + esc(link) + '" data-name="' + esc(name) + '" data-cat="' + esc(catName) + '">';
           html += '<div class="flex flex-col h-full relative z-10">';
           html += '<div class="flex items-center justify-between mb-2 gap-1">';
           html += '<div class="flex items-center gap-2 flex-1 min-w-0">';
@@ -1047,6 +1227,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           html += '<h3 class="font-bold text-xs sm:text-sm truncate" title="' + esc(name) + '">' + esc(name) + '</h3>';
           html += '</div>';
           html += '<div class="card-actions flex items-center gap-0.5 shrink-0">';
+          html += '<button class="top-btn text-gray-500 dark:text-gray-400 hover:text-primary p-1 rounded no-tap relative z-20" title="置顶" data-name="' + esc(name) + '" data-category="' + esc(catName) + '"><i class="fa fa-arrow-up text-xs"></i></button>';
           html += '<button class="open-btn text-primary hover:opacity-70 p-1 rounded no-tap relative z-20" title="打开链接" data-url="' + esc(link) + '"><i class="fa fa-external-link text-xs"></i></button>';
           html += '<button class="edit-btn text-secondary hover:text-primary p-1 rounded no-tap relative z-20" title="编辑" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-pencil text-xs"></i></button>';
           html += '<button class="delete-btn text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300 p-1 rounded no-tap relative z-20" title="删除" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-trash text-xs"></i></button>';
@@ -1094,6 +1275,59 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       deleteModal.classList.remove('hidden');
     }
 
+    // 导入解析：本页导出的 JSON 结构
+    function parseJsonImport(text) {
+      const data = JSON.parse(text);
+      if (data && data.bookmarks && typeof data.bookmarks === 'object') return data.bookmarks;
+      if (Array.isArray(data)) {
+        const out = {};
+        data.forEach(it => {
+          if (!it || !it.url) return;
+          const cat = it.category || '未分类';
+          (out[cat] = out[cat] || []).push({ name: it.name || it.url, url: it.url });
+        });
+        return out;
+      }
+      if (data && typeof data === 'object' && Object.values(data).every(v => Array.isArray(v))) return data;
+      throw new Error('无法识别的 JSON 结构');
+    }
+
+    // 导入解析：浏览器导出的书签 HTML（Netscape 格式）
+    function parseBookmarkHtml(text) {
+      const doc = new DOMParser().parseFromString(text, 'text/html');
+      const out = {};
+      const add = (cat, el) => {
+        const link = el.getAttribute('href') || '';
+        if (!link) return;
+        const c = (cat || '未分类').trim() || '未分类';
+        (out[c] = out[c] || []).push({ name: (el.textContent || link).trim(), url: link });
+      };
+      const walk = (dl, cat) => {
+        if (!dl) return;
+        Array.from(dl.children).forEach(node => {
+          if (node.tagName === 'DL') { walk(node, cat); return; }
+          if (node.tagName !== 'DT') return;
+          const h3 = node.querySelector(':scope > H3');
+          const a = node.querySelector(':scope > A');
+          if (h3) {
+            const sub = node.querySelector(':scope > DL') || node.querySelector('DL');
+            walk(sub || node, (h3.textContent || '').trim() || cat);
+          } else if (a) {
+            add(cat, a);
+          }
+        });
+      };
+      walk(doc.querySelector('dl'), '未分类');
+      if (Object.keys(out).length === 0) {
+        let cur = '未分类';
+        doc.querySelectorAll('h3, a').forEach(n => {
+          if (n.tagName === 'H3') cur = (n.textContent || '').trim() || cur;
+          else add(cur, n);
+        });
+      }
+      return out;
+    }
+
     async function initPage() {
       bookmarkList = document.getElementById('bookmarkList');
       categoryFilter = document.getElementById('categoryFilter');
@@ -1126,9 +1360,75 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       const searchInput = document.getElementById('searchInput');
       const clearSearch = document.getElementById('clearSearch');
 
+      const dataBtn = document.getElementById('dataBtn');
+      const dataModal = document.getElementById('dataModal');
+      const closeDataBtn = document.getElementById('closeDataBtn');
+      const exportBtn = document.getElementById('exportBtn');
+      const importBtn = document.getElementById('importBtn');
+      const importFile = document.getElementById('importFile');
+      const importTip = document.getElementById('importTip');
+
       initTheme();
       themeToggle.addEventListener('click', toggleTheme);
       logoutBtn.addEventListener('click', doLogout);
+
+      // 数据备份
+      dataBtn.addEventListener('click', () => dataModal.classList.remove('hidden'));
+      closeDataBtn.addEventListener('click', () => dataModal.classList.add('hidden'));
+      dataModal.addEventListener('click', (e) => e.target === dataModal && dataModal.classList.add('hidden'));
+
+      exportBtn.addEventListener('click', async () => {
+        try {
+          const res = await fetch('/api/export');
+          const text = await res.text();
+          const d = new Date();
+          const stamp = '' + d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
+          const a = document.createElement('a');
+          a.href = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+          a.download = 'nav-backup-' + stamp + '.json';
+          a.click();
+          URL.revokeObjectURL(a.href);
+          showToast('已导出备份');
+        } catch (err) {
+          alert('导出失败：' + err.message);
+        }
+      });
+
+      importBtn.addEventListener('click', () => importFile.click());
+      importFile.addEventListener('change', async () => {
+        const file = importFile.files && importFile.files[0];
+        if (!file) return;
+        importTip.textContent = '正在读取 ' + file.name + ' …';
+        try {
+          const text = await file.text();
+          const payload = /\.json$/i.test(file.name) ? parseJsonImport(text) : parseBookmarkHtml(text);
+          const total = Object.values(payload).reduce((n, arr) => n + arr.length, 0);
+          if (!total) throw new Error('没有解析到书签');
+          const modeEl = document.querySelector('input[name="importMode"]:checked');
+          const mode = modeEl ? modeEl.value : 'merge';
+          if (mode === 'replace' && !confirm('覆盖模式会先清空现有全部书签，确定继续？')) {
+            importTip.textContent = '已取消';
+            return;
+          }
+          importTip.textContent = '共解析 ' + total + ' 条，正在写入…';
+          const res = await fetch('/api/import', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ payload, mode })
+          });
+          const ret = await res.json();
+          if (!ret.success) throw new Error(ret.msg || '导入失败');
+          importTip.textContent = '导入完成：新增 ' + ret.added + ' 条，跳过重复 ' + ret.skipped + ' 条';
+          localStorage.removeItem('bookmarks_all');
+          localStorage.removeItem('bookmarks_all_timestamp');
+          await refreshBookmarks();
+          renderView();
+        } catch (err) {
+          importTip.textContent = '导入失败：' + err.message;
+        } finally {
+          importFile.value = '';
+        }
+      });
 
       // 搜索：实时过滤名称与网址
       const onSearch = () => {
@@ -1162,11 +1462,24 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       apiDocModal.addEventListener('click', (e) => e.target === apiDocModal && apiDocModal.classList.add('hidden'));
 
       bookmarkList.addEventListener('click', (e) => {
+        const catToggle = e.target.closest('.cat-toggle');
+        if (catToggle) {
+          const map = getCollapsed();
+          const cat = catToggle.dataset.cat;
+          map[cat] = !map[cat];
+          setCollapsed(map);
+          renderView();
+          return;
+        }
+        const topBtn = e.target.closest('.top-btn');
         const openBtn = e.target.closest('.open-btn');
         const editBtn = e.target.closest('.edit-btn');
         const deleteBtn = e.target.closest('.delete-btn');
         const card = e.target.closest('.glass, .glass-dark');
-        if (openBtn) {
+        if (topBtn) {
+          e.stopPropagation();
+          pinToTop(topBtn.dataset.name, topBtn.dataset.category);
+        } else if (openBtn) {
           e.stopPropagation();
           window.open(openBtn.dataset.url, '_blank', 'noopener noreferrer');
         } else if (editBtn) {
@@ -1179,6 +1492,47 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           const url = card.dataset.url;
           if (url) copyText(url);
         }
+      });
+
+      // 拖拽排序（桌面端鼠标拖，手机端用置顶按钮）
+      let dragEl = null;
+      let dragCat = null;
+      bookmarkList.addEventListener('dragstart', (e) => {
+        const card = e.target.closest('[draggable="true"]');
+        if (!card) return;
+        dragEl = card;
+        dragCat = card.dataset.cat;
+        card.classList.add('card-dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', card.dataset.name || ''); } catch (err) {}
+      });
+      bookmarkList.addEventListener('dragend', () => {
+        dragEl = null;
+        dragCat = null;
+        bookmarkList.querySelectorAll('.card-dragging').forEach(el => el.classList.remove('card-dragging'));
+        bookmarkList.querySelectorAll('.card-drop-target').forEach(el => el.classList.remove('card-drop-target'));
+      });
+      bookmarkList.addEventListener('dragover', (e) => {
+        const card = e.target.closest('[draggable="true"]');
+        if (!card || !dragEl || card.dataset.cat !== dragCat) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        bookmarkList.querySelectorAll('.card-drop-target').forEach(el => el.classList.remove('card-drop-target'));
+        if (card !== dragEl) card.classList.add('card-drop-target');
+      });
+      bookmarkList.addEventListener('drop', async (e) => {
+        const card = e.target.closest('[draggable="true"]');
+        bookmarkList.querySelectorAll('.card-drop-target').forEach(el => el.classList.remove('card-drop-target'));
+        if (!card || !dragEl || card === dragEl || card.dataset.cat !== dragCat) return;
+        e.preventDefault();
+        const grid = card.parentElement;
+        if (!grid || grid !== dragEl.parentElement) return;
+        const rect = card.getBoundingClientRect();
+        const after = (e.clientY - rect.top) > rect.height / 2;
+        grid.insertBefore(dragEl, after ? card.nextSibling : card);
+        const names = Array.from(grid.querySelectorAll('[draggable="true"]')).map(el => el.dataset.name);
+        const ok = await saveOrder(dragCat, names);
+        if (ok) { showToast('顺序已保存'); renderView(); }
       });
 
       confirmDeleteBtn.addEventListener('click', async () => {

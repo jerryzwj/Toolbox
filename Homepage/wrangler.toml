@@ -6,5 +6,5 @@ compatibility_date = "2026-01-15"
 binding = "BOOKMARKS_KV"
 id = "f18285c333f14aebb89799937bc5142d"
 
-[vars]
-BOOKMARK_PASSWORD = "zaza1991919"
+# 密码不再写在明文 vars 里，用 Secret 管理：
+# npx wrangler secret put BOOKMARK_PASSWORD

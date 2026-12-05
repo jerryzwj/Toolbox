@@ -10,7 +10,9 @@
 - 顶部实时搜索，输入即按名称 / 网址过滤
 - 书签增删改，新分类自动创建，分类被删空后自动清理
 - 分类标签栏筛选，分类输入框带模糊匹配下拉联想
-- 分类标题滚动吸顶，长列表里始终知道自己在哪一组
+- 分类标题滚动吸顶，点标题可折叠分组，折叠状态记在 localStorage
+- 卡片拖拽排序（桌面），手机端点 ↑ 置顶；顺序直接写回 KV 数组
+- 数据备份：导出全量 JSON，导入 JSON 或浏览器导出的书签 HTML（合并 / 覆盖两种模式）
 - 点卡片复制链接（弹 toast），右上角 ↗ 才是打开新窗口，避免手机误触跳出
 - 深色 / 浅色主题，跟随系统偏好，选择记在 localStorage
 - 自带 PWA：`/manifest.json` + `/sw.js`，可"添加到主屏幕"全屏打开，断网读缓存
@@ -59,12 +61,9 @@ compatibility_date = "2026-01-15"
 [[kv_namespaces]]
 binding = "BOOKMARKS_KV"
 id = "f18285c333f14aebb89799937bc5142d"
-
-[vars]
-BOOKMARK_PASSWORD = "<YOUR_PASSWORD>"
 ```
 
-变量名仍叫 `BOOKMARK_PASSWORD`，但含义已经变成**整页访问密码**；代码里没配置时回落为 `123`，正式环境务必改掉。
+密码不放在 toml 里，改用 Secret（见下）。绑定名仍是 `BOOKMARK_PASSWORD`，含义是**整页访问密码**；没配置时回落为 `123`，正式环境务必配好。
 
 ### 3. 部署
 
@@ -73,7 +72,7 @@ cd Homepage
 npx wrangler deploy
 ```
 
-自定义域名 `zy.1970.qzz.io` 绑在 Worker `zy` 上，部署后会同步生效。注意 wrangler 会用 toml 里的 bindings 覆盖线上设置，加变量或绑定必须同时改 toml，否则会被清掉。
+自定义域名 `zy.1970.qzz.io` 绑在 Worker `zy` 上，部署后会同步生效。注意 wrangler 会用 toml 里的 bindings 覆盖线上设置，加绑定必须同时改 toml，否则会被清掉；Secret 不受影响。
 
 ### 本地调试
 
@@ -83,16 +82,13 @@ npx wrangler dev
 
 加 `--remote` 才连真实 KV，否则读写的是本地模拟 KV。
 
-### 改成 Secret
-
-`[vars]` 里是明文，想隐藏密码就换 Secret：
+### 密码用 Secret
 
 ```bash
-# 先从 wrangler.toml 删掉 [vars] 那一行，再执行
 npx wrangler secret put BOOKMARK_PASSWORD
 ```
 
-同名 Secret 与 vars 会打架，务必先删后设。
+会提示输入密码，写进加密存储，dashboard 和仓库里都看不到明文。注意：Secret 与 `[vars]` 同名会冲突，toml 里不要再写这一项。
 
 ## 鉴权流程
 
@@ -188,6 +184,30 @@ Cookie 属性：`Max-Age=86400; Path=/; HttpOnly; SameSite=Strict; Secure`。
 ```
 
 按 `name` + `url` 精确匹配删除。分类被删空时同步从分类列表移除。
+
+### `POST /api/reorder-bookmarks`
+
+```json
+{ "category": "云服务", "order": ["多站点代理", "文件中转站"] }
+```
+
+按传入的名称顺序重写该分类的数组，没出现在 `order` 里的项按原顺序追加到末尾。前端拖拽和"置顶"都走这个接口。
+
+### `GET /api/export`
+
+返回全量备份，带 `Content-Disposition` 可直接下载：
+
+```json
+{ "exported_at": "...", "categories": ["..."], "bookmarks": { "云服务": [{ "name": "...", "url": "..." }] } }
+```
+
+### `POST /api/import`
+
+```json
+{ "payload": { "工具": [{ "name": "GitHub", "url": "https://github.com" }] }, "mode": "merge" }
+```
+
+`mode=merge` 追加并跳过同名或同 URL 的重复项；`mode=replace` 先清空全部书签再写入。返回 `{success, added, skipped, categories}`。
 
 ### `POST /auth-login`
 
