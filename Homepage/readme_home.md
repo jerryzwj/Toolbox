@@ -1,18 +1,22 @@
-# 我的专属网址导航
+# 我的导航
 
 部署在 Cloudflare Workers 上的个人网址导航站。一个 JS 文件同时包含后端接口和前端页面，数据存在 Workers KV，零服务器、零构建。
 
-整站由**一个页面访问密码**保护：没登录只看得到验证页，验证通过后发一枚 1 小时有效的 Cookie，期间增删改书签不再需要输密码。
+整站由**一个页面访问密码**保护：没登录只看得到验证页，验证通过后发一枚 24 小时有效的 Cookie，期间增删改书签不再需要输密码。
 
 ## 功能
 
-- 页面级密码验证（Cookie 免密 1 小时），右上角可一键退出
+- 页面级密码验证（Cookie 免密 24 小时），右上角可一键退出
+- 顶部实时搜索，输入即按名称 / 网址过滤
 - 书签增删改，新分类自动创建，分类被删空后自动清理
 - 分类标签栏筛选，分类输入框带模糊匹配下拉联想
+- 分类标题滚动吸顶，长列表里始终知道自己在哪一组
+- 点卡片复制链接（弹 toast），右上角 ↗ 才是打开新窗口，避免手机误触跳出
 - 深色 / 浅色主题，跟随系统偏好，选择记在 localStorage
+- 自带 PWA：`/manifest.json` + `/sw.js`，可"添加到主屏幕"全屏打开，断网读缓存
 - 前端 5 分钟 localStorage 缓存，接口异常时降级读缓存
 - 内置 API 说明弹窗，随代码一起分发，不用另开文档
-- 响应式：桌面 2→6 列网格，移动端两列 + 横向滚动分类栏
+- 响应式：卡片网格按宽度自动排布列数，手机两列、宽屏自动补列
 
 ## 技术栈
 
@@ -22,6 +26,7 @@
 | 存储 | Workers KV，绑定名 `BOOKMARKS_KV` |
 | 前端 | 原生 HTML + Tailwind CSS（CDN）+ Font Awesome 4.7（CDN） |
 | 鉴权 | 环境变量密码 + HttpOnly Cookie |
+| PWA | Worker 内直接下发 manifest、SVG 图标与 service worker |
 
 ## 文件结构
 
@@ -93,12 +98,12 @@ npx wrangler secret put BOOKMARK_PASSWORD
 
 ```
 GET /             → 无 Cookie  → 返回验证页（深色卡片 + 密码框）
-POST /auth-login  → 密码正确   → Set-Cookie: bookmark_page_auth=valid（1 小时）
+POST /auth-login  → 密码正确   → Set-Cookie: bookmark_page_auth=valid（24 小时）
                                 → 前端 location.reload()，进入导航页
 GET /logout       → 302 到 /，并清除 Cookie
 ```
 
-Cookie 属性：`Max-Age=3600; Path=/; HttpOnly; SameSite=Strict; Secure`。
+Cookie 属性：`Max-Age=86400; Path=/; HttpOnly; SameSite=Strict; Secure`。
 
 几个由此产生的特性，用之前要清楚：
 

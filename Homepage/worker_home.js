@@ -7,7 +7,7 @@ export default {
     // ===================== 全局配置 =====================
     const PAGE_ACCESS_PASSWORD = env.BOOKMARK_PASSWORD || '123'; // 页面访问密码（环境变量）
     const AUTH_COOKIE_NAME = "bookmark_page_auth";
-    const AUTH_TTL_SEC = 60 * 60; // 鉴权Cookie有效期：1小时，单位秒
+    const AUTH_TTL_SEC = 60 * 60 * 24; // 鉴权Cookie有效期：24小时，单位秒
 
     // 解析Cookie
     const cookieHeader = request.headers.get("cookie") || "";
@@ -54,6 +54,69 @@ export default {
       });
     }
 
+    // ---------------- PWA：manifest / 图标 / service worker（公开可读） ----------------
+    if (path === "/manifest.json") {
+      const manifest = {
+        name: "我的导航",
+        short_name: "我的导航",
+        description: "个人常用网址导航",
+        start_url: "/",
+        scope: "/",
+        display: "standalone",
+        background_color: "#0f172a",
+        theme_color: "#16a34a",
+        icons: [
+          { src: "/icon-192.svg", sizes: "192x192", type: "image/svg+xml", purpose: "any" },
+          { src: "/icon-512.svg", sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+        ]
+      };
+      return new Response(JSON.stringify(manifest), {
+        headers: { "Content-Type": "application/manifest+json; charset=utf-8", "Cache-Control": "public, max-age=3600" }
+      });
+    }
+
+    if (path === "/icon-192.svg" || path === "/icon-512.svg") {
+      const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="512" height="512">
+  <rect width="24" height="24" rx="5.2" fill="#16a34a"/>
+  <g fill="none" stroke="#ffffff" stroke-width="1.95" stroke-linecap="round" stroke-linejoin="round" transform="translate(3.6 3.6) scale(0.7)">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/>
+    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>
+  </g>
+</svg>`;
+      return new Response(iconSvg, {
+        headers: { "Content-Type": "image/svg+xml", "Cache-Control": "public, max-age=86400" }
+      });
+    }
+
+    if (path === "/sw.js") {
+      const sw = `const CACHE = 'nav-v2';
+const PRECACHE = ['/manifest.json', '/icon-192.svg'];
+self.addEventListener('install', e => {
+  e.waitUntil(caches.open(CACHE).then(c => c.addAll(PRECACHE).catch(() => {})).then(() => self.skipWaiting()));
+});
+self.addEventListener('activate', e => {
+  e.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));
+});
+self.addEventListener('fetch', e => {
+  const req = e.request;
+  if (req.method !== 'GET') return;
+  const u = new URL(req.url);
+  if (u.pathname.startsWith('/api/') || u.pathname === '/auth-login' || u.pathname === '/logout') return;
+  e.respondWith(
+    fetch(req).then(res => {
+      if (res && res.status === 200) {
+        const copy = res.clone();
+        caches.open(CACHE).then(c => c.put(req, copy)).catch(() => {});
+      }
+      return res;
+    }).catch(() => caches.match(req).then(hit => hit || caches.match('/')))
+  );
+});`;
+      return new Response(sw, {
+        headers: { "Content-Type": "text/javascript; charset=utf-8", "Cache-Control": "no-cache" }
+      });
+    }
+
     // ===================== 未鉴权：输出密码登录页面 =====================
     if (!isPageAuthOk) {
       const loginHtml = `
@@ -80,7 +143,7 @@ button:hover{background:#0e42d2}
 <h2>🔐 网址导航访问验证</h2>
 <input id="pwd" type="password" placeholder="请输入页面访问密码">
 <button onclick="submitLogin()">确认验证</button>
-<div class="tip">验证通过后1小时内免重新输入</div>
+<div class="tip">验证通过后24小时内免重新输入</div>
 </div>
 <script>
 async function submitLogin(){
@@ -262,7 +325,13 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="mobile-web-app-capable" content="yes">
-  <title>网址导航</title>
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#16a34a">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon-192.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon-192.svg">
+  <title>我的导航</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdn.jsdelivr.net/npm/font-awesome@4.7.0/css/font-awesome.min.css" rel="stylesheet">
   <script>
@@ -441,6 +510,41 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         grid-template-columns: repeat(auto-fill, minmax(228px, 1fr));
       }
     }
+    /* 分类标题滚动吸顶，长列表里始终知道自己在哪一组 */
+    .category-group > h2 {
+      position: sticky;
+      top: 62px;
+      z-index: 20;
+      padding: 6px 12px 6px 6px;
+      margin-left: -6px;
+      border-radius: 10px;
+      background: rgba(248, 250, 252, 0.94);
+      backdrop-filter: blur(8px);
+    }
+    .dark .category-group > h2 {
+      background: rgba(2, 6, 23, 0.94);
+    }
+    /* 复制成功提示 */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 36px;
+      transform: translate(-50%, 12px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity .2s ease, transform .2s ease;
+      z-index: 200;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(17, 24, 39, 0.92);
+      color: #fff;
+      font-size: 13px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translate(-50%, 0);
+    }
   </style>
 </head>
 <body class="min-h-screen bg-gradient-to-br from-blue-50 via-slate-50 to-indigo-50 dark:from-black dark:via-slate-950 dark:to-black text-slate-800 dark:text-white bg-fixed">
@@ -467,6 +571,17 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       </div>
     </div>
   </header>
+
+  <div class="w-full mx-auto px-3 sm:px-5 lg:px-8 mb-3">
+    <div class="relative">
+      <i class="fa fa-search absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 text-sm pointer-events-none"></i>
+      <input id="searchInput" type="search" inputmode="search" autocomplete="off" placeholder="搜索名称或网址"
+        class="w-full pl-10 pr-10 py-2.5 rounded-full bg-white/95 dark:bg-slate-800 shadow-sm text-sm outline-none focus:ring-2 focus:ring-primary/40 text-gray-800 dark:text-white placeholder:text-gray-400 no-tap">
+      <button id="clearSearch" class="hidden absolute right-3.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-primary no-tap" title="清空">
+        <i class="fa fa-times-circle"></i>
+      </button>
+    </div>
+  </div>
 
   <div class="w-full mx-auto px-3 sm:px-5 lg:px-8 mb-5 overflow-x-auto pb-2">
     <div id="categoryFilter" class="flex gap-2 whitespace-nowrap w-max">
@@ -615,6 +730,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     let bookmarks = [];
     let allCategories = [];
     let filteredCategory = 'all';
+    let keyword = '';
     const cardColorPool = [
       'rgba(22,93,255,0.2)',
     ];
@@ -642,11 +758,60 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       document.documentElement.classList.toggle('dark');
       const isDark = document.documentElement.classList.contains('dark');
       localStorage.setItem('theme', isDark ? 'dark' : 'light');
-      renderBookmarks();
+      renderView();
     }
 
     function doLogout(){
       location.href="/logout";
+    }
+
+    // HTML 转义，避免书签名/地址里的尖括号被当成标签
+    function esc(s) {
+      return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      if (!el) return;
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove('show'), 1600);
+    }
+
+    function copyText(text) {
+      if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(() => showToast('已复制：' + text)).catch(() => fallbackCopy(text));
+      } else {
+        fallbackCopy(text);
+      }
+    }
+
+    function fallbackCopy(text) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.cssText = 'position:fixed;left:-9999px;top:0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); showToast('已复制：' + text); }
+      catch (e) { showToast('复制失败，请长按链接'); }
+      document.body.removeChild(ta);
+    }
+
+    // 统一的过滤：分类 + 关键词
+    function renderView() {
+      let list = bookmarks.slice();
+      if (filteredCategory !== 'all') {
+        list = list.filter(i => (i.category || '未分类') === filteredCategory);
+      }
+      const k = keyword.trim().toLowerCase();
+      if (k) {
+        list = list.filter(i => ((i.name || '') + ' ' + (i.url || '')).toLowerCase().includes(k));
+      }
+      renderBookmarks(list);
     }
 
     function getRandomCardBg() {
@@ -764,7 +929,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       await getCategories();
       await getBookmarks('all');
       renderCategoryFilter();
-      renderBookmarks();
+      renderView();
     }
 
     function renderCategoryDropdown() {
@@ -803,8 +968,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           document.querySelectorAll('.category-tag').forEach(b => b.classList.remove('active'));
           btn.classList.add('active');
           filteredCategory = cat;
-          const catBookmarks = await getBookmarks(cat);
-          renderBookmarks(catBookmarks);
+          renderView();
         });
         categoryFilter.appendChild(btn);
       });
@@ -812,18 +976,20 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         document.querySelectorAll('.category-tag').forEach(b => b.classList.remove('active'));
         allBtn.classList.add('active');
         filteredCategory = 'all';
-        await getBookmarks('all');
-        renderBookmarks();
+        renderView();
       });
     }
 
     function renderBookmarks(customBookmarks = null) {
       const renderData = customBookmarks || bookmarks;
       if (renderData.length === 0) {
+        const msg = keyword.trim()
+          ? '没有找到包含「' + esc(keyword.trim()) + '」的网址'
+          : (filteredCategory === 'all' ? '暂无收藏的网址' : '「' + esc(filteredCategory) + '」分类下暂无网址');
         bookmarkList.innerHTML = \`
           <div class="glass dark:glass-dark p-6 text-center">
             <i class="fa fa-star-o text-4xl text-primary mb-3 opacity-80"></i>
-            <p class="text-base text-gray-600 dark:text-gray-300">\${filteredCategory === 'all' ? '暂无收藏的网址' : '「' + filteredCategory + '」分类下暂无网址'}</p>
+            <p class="text-base text-gray-600 dark:text-gray-300">\${msg}</p>
             <p class="text-sm text-gray-500 dark:text-gray-400 mt-2">点击右上角「添加」，开始收藏你的常用网站吧 ✨</p>
           </div>
         \`;
@@ -845,33 +1011,32 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         html += \`
           <div class="category-group">
             <h2 class="text-lg font-bold mb-3 flex items-center gap-2">
-              <i class="fa fa-folder text-primary"></i> \${cat}（\${items.length}个）
+              <i class="fa fa-folder text-primary"></i> \${esc(cat)}（\${items.length}个）
             </h2>
             <div class="cards-grid">
         \`;
         items.forEach(item => {
           const cardBg = getRandomCardBg();
-          const itemId = 'bookmark-' + item.name.replace(/\W/g, '') + '-' + item.url.replace(/\W/g, '');
-          html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer overflow-hidden" style="background: ' + cardBg + '" data-id="' + itemId + '" data-url="' + item.url + '">';
+          const name = item.name || '';
+          const link = item.url || '';
+          const catName = item.category || '未分类';
+          const firstChar = esc(name.charAt(0).toUpperCase());
+          html += '<div class="glass dark:glass-dark p-3 card-hover flex flex-col h-full relative group cursor-pointer overflow-hidden" style="background: ' + cardBg + '" data-url="' + esc(link) + '">';
           html += '<div class="flex flex-col h-full relative z-10">';
-          html += '<div class="flex items-center justify-between mb-2">';
-          html += '<div class="flex items-center gap-2 flex-1">';
-          const firstChar = item.name.charAt(0).toUpperCase();
+          html += '<div class="flex items-center justify-between mb-2 gap-1">';
+          html += '<div class="flex items-center gap-2 flex-1 min-w-0">';
           html += '<div class="w-6 h-6 rounded-md overflow-hidden bg-primary/20 dark:bg-primary/30 flex items-center justify-center flex-shrink-0 text-primary dark:text-white font-bold text-xs">';
           html += firstChar;
           html += '</div>';
-          html += '<h3 class="font-bold text-xs sm:text-sm truncate" title="' + item.name + '">' + item.name + '</h3>';
+          html += '<h3 class="font-bold text-xs sm:text-sm truncate" title="' + esc(name) + '">' + esc(name) + '</h3>';
           html += '</div>';
-          html += '<div class="flex gap-1.5">';
-          html += '<button class="edit-btn text-secondary hover:text-primary p-1 rounded no-tap relative z-20" title="编辑" data-name="' + item.name + '" data-url="' + item.url + '" data-category="' + item.category + '">';
-          html += '<i class="fa fa-pencil text-xs"></i>';
-          html += '</button>';
-          html += '<button class="delete-btn text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300 p-1 rounded no-tap relative z-20" title="删除" data-name="' + item.name + '" data-url="' + item.url + '" data-category="' + item.category + '">';
-          html += '<i class="fa fa-trash text-xs"></i>';
-          html += '</button>';
+          html += '<div class="flex items-center gap-0.5 shrink-0">';
+          html += '<button class="open-btn text-primary hover:opacity-70 p-1 rounded no-tap relative z-20" title="打开链接" data-url="' + esc(link) + '"><i class="fa fa-external-link text-xs"></i></button>';
+          html += '<button class="edit-btn text-secondary hover:text-primary p-1 rounded no-tap relative z-20" title="编辑" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-pencil text-xs"></i></button>';
+          html += '<button class="delete-btn text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300 p-1 rounded no-tap relative z-20" title="删除" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-trash text-xs"></i></button>';
           html += '</div>';
           html += '</div>';
-          html += '<div class="text-[10px] sm:text-xs text-gray-600 dark:text-gray-300 truncate hover:text-primary transition-colors mb-1.5" title="' + item.url + '">' + item.url + '</div>';
+          html += '<div class="text-[10px] sm:text-xs text-gray-600 dark:text-gray-300 truncate mb-1.5" title="' + esc(link) + '">' + esc(link) + '</div>';
           html += '</div>';
           html += '</div>';
         });
@@ -942,9 +1107,27 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       const apiDocModal = document.getElementById('apiDocModal');
       const closeApiDocBtn = document.getElementById('closeApiDocBtn');
 
+      const searchInput = document.getElementById('searchInput');
+      const clearSearch = document.getElementById('clearSearch');
+
       initTheme();
       themeToggle.addEventListener('click', toggleTheme);
       logoutBtn.addEventListener('click', doLogout);
+
+      // 搜索：实时过滤名称与网址
+      const onSearch = () => {
+        keyword = searchInput.value;
+        clearSearch.classList.toggle('hidden', keyword.length === 0);
+        renderView();
+      };
+      searchInput.addEventListener('input', onSearch);
+      clearSearch.addEventListener('click', () => {
+        searchInput.value = '';
+        keyword = '';
+        clearSearch.classList.add('hidden');
+        renderView();
+        searchInput.focus();
+      });
 
       categoryInput.addEventListener('input', renderCategoryDropdown);
       categoryInput.addEventListener('focus', renderCategoryDropdown);
@@ -963,26 +1146,22 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       apiDocModal.addEventListener('click', (e) => e.target === apiDocModal && apiDocModal.classList.add('hidden'));
 
       bookmarkList.addEventListener('click', (e) => {
+        const openBtn = e.target.closest('.open-btn');
         const editBtn = e.target.closest('.edit-btn');
         const deleteBtn = e.target.closest('.delete-btn');
         const card = e.target.closest('.glass, .glass-dark');
-        if (editBtn) {
+        if (openBtn) {
           e.stopPropagation();
-          const name = editBtn.dataset.name;
-          const url = editBtn.dataset.url;
-          const category = editBtn.dataset.category;
-          editBookmark(name, url, category);
+          window.open(openBtn.dataset.url, '_blank', 'noopener noreferrer');
+        } else if (editBtn) {
+          e.stopPropagation();
+          editBookmark(editBtn.dataset.name, editBtn.dataset.url, editBtn.dataset.category);
         } else if (deleteBtn) {
           e.stopPropagation();
-          const name = deleteBtn.dataset.name;
-          const url = deleteBtn.dataset.url;
-          const category = deleteBtn.dataset.category;
-          showDeleteModal(name, url, category);
+          showDeleteModal(deleteBtn.dataset.name, deleteBtn.dataset.url, deleteBtn.dataset.category);
         } else if (card) {
           const url = card.dataset.url;
-          if (url) {
-            window.open(url, '_blank', 'noopener noreferrer');
-          }
+          if (url) copyText(url);
         }
       });
 
@@ -994,7 +1173,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         if (success) {
           deleteModal.classList.add('hidden');
           renderCategoryFilter();
-          renderBookmarks();
+          renderView();
         }
       });
 
@@ -1026,11 +1205,19 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       await getCategories();
       await getBookmarks('all');
       renderCategoryFilter();
-      renderBookmarks();
+      renderView();
       localStorage.setItem('bookmarks_categories', JSON.stringify(allCategories));
+
+      // 注册 service worker，支持添加到主屏与断网打开缓存页
+      if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+          navigator.serviceWorker.register('/sw.js').catch(() => {});
+        });
+      }
     }
     window.addEventListener('DOMContentLoaded', initPage);
   </script>
+  <div id="toast" class="toast"></div>
 </body>
 </html>`;
 
