@@ -1,30 +1,33 @@
 # 我的专属网址导航
 
-一个部署在 Cloudflare Workers 上的个人网址导航站。单个 40KB 的 JS 文件同时包含后端 API 和前端页面，数据存在 Workers KV 里，零服务器、零构建步骤。
+部署在 Cloudflare Workers 上的个人网址导航站。一个 JS 文件同时包含后端接口和前端页面，数据存在 Workers KV，零服务器、零构建。
+
+整站由**一个页面访问密码**保护：没登录只看得到验证页，验证通过后发一枚 1 小时有效的 Cookie，期间增删改书签不再需要输密码。
 
 ## 功能
 
-- 书签增删改，新增的分类自动创建，分类下最后一条书签被删掉时分类自动清理
+- 页面级密码验证（Cookie 免密 1 小时），右上角可一键退出
+- 书签增删改，新分类自动创建，分类被删空后自动清理
 - 分类标签栏筛选，分类输入框带模糊匹配下拉联想
-- 深色 / 浅色主题切换，跟随系统偏好，选择记在 localStorage
-- 所有写操作需要操作密码，密码由环境变量 `BOOKMARK_PASSWORD` 提供
-- 前端 5 分钟 localStorage 缓存，请求失败时降级读缓存
-- 响应式布局：桌面 2→6 列网格，移动端两列 + 横向滚动的分类栏
+- 深色 / 浅色主题，跟随系统偏好，选择记在 localStorage
+- 前端 5 分钟 localStorage 缓存，接口异常时降级读缓存
+- 内置 API 说明弹窗，随代码一起分发，不用另开文档
+- 响应式：桌面 2→6 列网格，移动端两列 + 横向滚动分类栏
 
 ## 技术栈
 
 | 层 | 选型 |
 |---|---|
-| 运行时 | Cloudflare Workers（ES Module 语法，`export default { fetch }`） |
-| 存储 | Cloudflare Workers KV，绑定名 `BOOKMARKS_KV` |
+| 运行时 | Cloudflare Workers（ES Module，`export default { fetch }`） |
+| 存储 | Workers KV，绑定名 `BOOKMARKS_KV` |
 | 前端 | 原生 HTML + Tailwind CSS（CDN）+ Font Awesome 4.7（CDN） |
-| 密码 | Worker 环境变量 `BOOKMARK_PASSWORD`，未配置时回落为 `default123` |
+| 鉴权 | 环境变量密码 + HttpOnly Cookie |
 
 ## 文件结构
 
 ```
 Homepage/
-├── worker_home.js      # 全部代码：4 个 API + 内嵌 HTML 页面
+├── worker_home.js      # 全部代码：鉴权 + 4 个 API + 内嵌页面
 ├── readme_home.md      # 本文档
 └── PersonalHome/       # 配套 Android 客户端（WebView 套壳，可选）
 ```
@@ -37,7 +40,7 @@ Homepage/
 npx wrangler kv namespace create BOOKMARKS_KV
 ```
 
-记下输出的 `id`，填进 `wrangler.toml`。
+记下返回的 `id`，填进 `wrangler.toml`。
 
 ### 2. wrangler.toml
 
@@ -54,6 +57,8 @@ id = "<YOUR_KV_NAMESPACE_ID>"
 BOOKMARK_PASSWORD = "<YOUR_PASSWORD>"
 ```
 
+变量名仍叫 `BOOKMARK_PASSWORD`，但含义已经变成**整页访问密码**；代码里没配置时回落为 `123`，正式环境务必改掉。
+
 ### 3. 部署
 
 ```bash
@@ -66,17 +71,36 @@ npx wrangler deploy
 npx wrangler dev
 ```
 
-用 `--remote` 才会连真实 KV，本地默认是模拟的 KV，测试数据不会进线上。
+加 `--remote` 才连真实 KV，否则读写的是本地模拟 KV。
 
-### 修改密码
+### 改成 Secret
 
-`[vars]` 里的密码是明文可见的，想隐藏就改成 Secret：
+`[vars]` 里是明文，想隐藏密码就换 Secret：
 
 ```bash
+# 先从 wrangler.toml 删掉 [vars] 那一行，再执行
 npx wrangler secret put BOOKMARK_PASSWORD
 ```
 
-注意 Secret 和 `[vars]` 同名会冲突，设 Secret 前先从 `wrangler.toml` 里删掉那一行。
+同名 Secret 与 vars 会打架，务必先删后设。
+
+## 鉴权流程
+
+```
+GET /             → 无 Cookie  → 返回验证页（深色卡片 + 密码框）
+POST /auth-login  → 密码正确   → Set-Cookie: bookmark_page_auth=valid（1 小时）
+                                → 前端 location.reload()，进入导航页
+GET /logout       → 302 到 /，并清除 Cookie
+```
+
+Cookie 属性：`Max-Age=3600; Path=/; HttpOnly; SameSite=Strict; Secure`。
+
+几个由此产生的特性，用之前要清楚：
+
+- `Secure` 意味着**只能走 HTTPS**，本地 `http://localhost` 调试时 Cookie 写不进去，会出现"验证成功又跳回验证页"，用 `wrangler dev --local --local-protocol https` 或直接部署到测试域名验证。
+- `SameSite=Strict` 挡住了跨站携带 Cookie，浏览器端基本不存在 CSRF 问题。
+- 密码是明文字符串比对，没有失败次数限制和速率限制，防护完全靠 Cloudflare 自身。公开站点建议再套一层 Cloudflare Access。
+- 除 `/auth-login` 和 `/logout` 外，所有路径（含 `/api/*`）在未鉴权时都返回验证页 HTML 而不是 JSON，所以命令行直接 curl 接口会拿到一段 HTML，这不是故障。
 
 ## 数据模型
 
@@ -93,30 +117,28 @@ npx wrangler secret put BOOKMARK_PASSWORD
 { "name": "GitHub", "url": "https://github.com" }
 ```
 
-分类不写在书签对象里，由所在的 KV 键决定；读接口返回时会补上 `category` 字段。
+分类不落在书签对象里，由所在的 KV 键决定；接口返回时会补上 `category` 字段。
 
 ### 旧数据迁移
 
-代码里保留了从单键 `bookmarks`（旧的扁平结构）迁移到分类结构的逻辑：读取分类列表为空时，会检查 `bookmarks` 键并自动拆分写入 `bookmarks:{分类}`。全新部署可以忽略，这段不会触发。
+首次读取时若分类列表为空，会检查旧的单键 `bookmarks`（扁平数组），按 `item.category || '未分类'` 自动拆分写入分类结构。全新部署不会触发，无需在意。
 
-### 前端缓存键
+### localStorage 键
 
 | 键 | 说明 |
 |---|---|
 | `bookmarks_all` / `bookmarks_all_timestamp` | 全量书签缓存及时间戳 |
 | `bookmarks_{分类}` / `..._timestamp` | 单分类缓存及时间戳 |
-| `bookmarks_categories` | 分类列表的本地备份，接口挂了用来兜底 |
+| `bookmarks_categories` | 分类列表本地备份，接口挂了用来兜底 |
 | `theme` | `light` / `dark` |
 
-任何写操作成功后都会清掉全部相关缓存再重新拉取，所以正常情况下改完立刻能看到新数据。
+任何写操作成功后都会清空相关缓存再重新拉取，正常情况下改完立即生效。
 
 ## API
 
-四个接口全部返回 JSON，且都带 `Access-Control-Allow-Origin: *`。
+四个业务接口都返回 JSON 并带 `Access-Control-Allow-Origin: *`。**全部要求在已登录状态下调用**，否则返回验证页。
 
 ### `GET /api/get-categories`
-
-返回分类数组。
 
 ```json
 ["工具类", "编程类", "影音类"]
@@ -124,7 +146,7 @@ npx wrangler secret put BOOKMARK_PASSWORD
 
 ### `GET /api/get-bookmarks?category=`
 
-`category` 省略或传 `all` 时，按分类列表逐个读 KV 再合并成一个数组；传具体分类名只返回该分类。异常一律返回空数组，不会抛 500。
+`category` 省略或传 `all` 时，按分类列表逐个读 KV 再合并；传具体分类名只返回该分类。异常一律返回空数组。
 
 ```json
 [{ "name": "GitHub", "url": "https://github.com", "category": "编程类" }]
@@ -137,40 +159,56 @@ npx wrangler secret put BOOKMARK_PASSWORD
   "name": "GitHub",
   "url": "https://github.com",
   "category": "编程类",
-  "password": "操作密码",
   "isEditing": false,
   "originalName": "",
   "originalUrl": ""
 }
 ```
 
-编辑时传 `isEditing: true` 和原始名称/URL，服务端用它定位旧记录并原地替换；新记录用 `unshift` 插到分类最前面。
+- 编辑：`isEditing: true` 且带 `originalName` + `originalUrl`，服务端用它精确定位旧记录后原地替换。
+- 新增：按 **`name`** 在同一分类内查重，同名则覆盖旧 URL，不同名 `unshift` 到列表最前。同分类下不存在两个同名书签。
+- 分类不存在会自动创建，写入 `bookmarks:categories` 时去重后排序。
 
-成功返回 `{"success": true}`；密码错误返回 403 + `{"success": false, "msg": "密码错误"}`。
+成功返回 `{"success": true}`，异常返回 400 + `{"success": false, "msg": "..."}`。
 
 ### `POST /api/delete-bookmark`
 
 ```json
-{ "name": "GitHub", "url": "https://github.com", "category": "编程类", "password": "操作密码" }
+{ "name": "GitHub", "url": "https://github.com", "category": "编程类" }
 ```
 
-按 `name` + `url` 精确匹配删除。分类被删空时，顺带从 `bookmarks:categories` 里移除这个分类。
+按 `name` + `url` 精确匹配删除。分类被删空时同步从分类列表移除。
+
+### `POST /auth-login`
+
+```json
+{ "password": "页面访问密码" }
+```
+
+成功 `{"success": true}` 并下发 Cookie；失败 401 + `{"success": false, "msg": "页面访问密码错误"}`。
+
+### `GET /logout`
+
+无需请求体，302 回 `/` 并清除 Cookie。
 
 ## 前端交互
 
-- **主题**：优先读 `localStorage.theme`，没有则用 `prefers-color-scheme`。深色是紫色玻璃态 + 呼吸灯动画 + 星空背景，浅色是白底卡片 + 淡紫渐变底。
-- **添加 / 编辑**：`#modal` 模态框，点遮罩空白或右上角 ✕ 关闭。编辑时通过 `data-*` 属性把原值带进表单，改分类会先删旧分类里的记录再写入新分类。
-- **删除**：独立的 `#deleteModal`，必须输入密码。
-- **卡片**：首字生成图标，整卡点击 `window.open` 新标签打开，右下角显示所属分类。编辑/删除按钮用 `e.stopPropagation()` 避免误触跳转。
-- **事件绑定**：书签列表用事件委托绑一次，重新渲染不需要重复绑定。
+- **主题**：优先读 `localStorage.theme`，没有则用 `prefers-color-scheme`。深色是紫色玻璃态 + 呼吸灯 + 星空背景，浅色是白底卡片 + 淡紫渐变底。
+- **顶栏**：标题 + 主题切换 / API 文档 / 退出 / 添加 四个按钮，窄屏自动换行。
+- **添加 / 编辑**：`#modal` 弹窗，点遮罩空白或 ✕ 关闭，表单已禁用自动填充。改分类时先删旧分类记录再写入新分类。
+- **删除**：`#deleteModal` 二次确认，不再需要密码。
+- **API 文档**：`#apiDocModal`，`max-w-2xl` 可滚动，内容硬编码在页面里，改接口记得同步这块。
+- **卡片**：首字生成图标，整卡点击 `window.open` 新标签打开，底部显示所属分类。编辑/删除按钮用 `e.stopPropagation()` 防误跳转。
+- **事件绑定**：书签列表走事件委托绑一次，重渲染无需重复绑定。
 
 ## 已知问题
 
-- **书签名称和 URL 未做转义**：`renderBookmarks` 直接拼 HTML，带密码的人写入 `<img onerror=...>` 这类内容会形成存储型 XSS。单人自用问题不大，公开部署前应该加转义。
-- **URL 用 `break-all` 硬换行**：长链接会把卡片撑高、折成两三行。想改成单行省略可用 `white-space:nowrap; overflow:hidden; text-overflow:ellipsis` 配 `title` 属性显示全文。
-- **密码是明文比对**，无失败次数限制、无速率限制，暴力破解只能靠 Cloudflare 自身防护。公开站点建议加 Cloudflare Access。
-- **卡片背景色写成了单一固定值**：`cardColorPool` 只剩一个颜色，原随机配色已废弃，属于残留代码。
+- **名称和 URL 未转义**：`renderBookmarks` 直接拼 HTML，写入 `<img onerror=...>` 这类内容会形成存储型 XSS。目前靠整页密码兜底，仍是隐患，对外开放前应加转义。
+- **URL 用 `break-all` 硬换行**：长链接会把卡片撑高、折成多行。改单行省略可用 `white-space:nowrap; overflow:hidden; text-overflow:ellipsis` 并配 `title` 显示全文。
+- **`Secure` Cookie 限制了本地调试**：见鉴权流程一节。
+- **同名覆盖语义**：非编辑模式按名称查重，同一分类下放不了两个同名不同 URL 的入口。
+- **配色池只剩一个颜色**：`cardColorPool` / `darkCardColorPool` 都只留单色，随机配色是废弃代码。
 
 ## 相关
 
-`PersonalHome/` 是配套的 Android 客户端，用 WebView 加载这个 Worker 的地址，支持进度条、错误页、离线缓存和外部链接跳转。要换站点地址改 `MainActivity.java` 里的 `BASE_URL` 常量即可，详见该目录下的 README。
+`PersonalHome/` 是配套 Android 客户端，WebView 加载本 Worker 地址，支持进度条、错误页、离线缓存与外部链接跳转。换站点只需改 `MainActivity.java` 的 `BASE_URL`，详见该目录 README。注意整页密码会先显示在 WebView 里，首次打开要手动输一次。
