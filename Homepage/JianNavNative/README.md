@@ -17,6 +17,14 @@ cd D:\code\Toolbox\Homepage\JianNavNative
 
 产物：`app\build\outputs\apk\debug\app-debug.apk`，安装到手机用 `adb install -r`。
 
+正式包：
+
+```powershell
+.\gradlew.bat assembleRelease --no-daemon -q
+```
+
+产物 `app\build\outputs\apk\release\app-release.apk`，用 `keystore\jiannav.jks` 签名（alias `jiannav`，口令 `jiannav2026`，有效期 30 年）。这个 keystore 要留着，后续版本必须用同一个签名覆盖安装。
+
 ## 服务端与域名
 
 - 主域名 `https://win.wenjun.eu.org`，备用 `https://win.zhangwenjun.eu.org`，两个域名指向同一份 Worker 与 KV，数据完全一致。
