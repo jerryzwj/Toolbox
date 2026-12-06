@@ -807,7 +807,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     </div>
   </main>
 
-  <div id="modal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-99 hidden backdrop-blur-sm no-tap">
+  <div id="modal" class="fixed inset-0 bg-black/40 flex items-center justify-center hidden backdrop-blur-sm no-tap" style="z-index: 900;">
     <div class="modal-glass w-[94%] max-w-md p-5 shadow-2xl">
       <div class="flex justify-between items-center mb-4">
         <h2 id="modalTitle" class="text-lg font-bold text-primary">添加新网址</h2>
@@ -821,7 +821,10 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         <input type="hidden" id="originalUrl">
         <input type="hidden" id="isEditing" value="false">
         <div>
-          <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">网站名称</label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-sm font-medium text-gray-700 dark:text-gray-200">网站名称</label>
+            <button type="button" id="fetchNameBtn" class="text-xs text-primary px-2 py-1 rounded-md bg-primary/10 hover:bg-primary/20 transition-colors no-tap">获取名称</button>
+          </div>
           <input type="text" id="name" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：百度、GitHub">
           <p id="nameHint" class="text-xs text-gray-600 dark:text-gray-300 mt-1">✨ 填了网址会自动读取网站名称，可手动修改</p>
         </div>
@@ -833,17 +836,21 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         <div class="relative">
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">分类（必填）</label>
           <input type="text" id="category" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：工具类、影音类、编程类">
-          <div id="categoryDropdown" class="category-dropdown absolute left-0 right-0 mt-1 rounded-lg bg-white dark:bg-slate-800 hidden">
+          <div id="categoryDropdown" class="category-dropdown rounded-lg bg-white dark:bg-slate-800 shadow-lg hidden">
             <div id="categoryDropdownItems" class="p-2 space-y-1"></div>
           </div>
           <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">💡 可直接选择已有分类，或输入新分类</p>
+        </div>
+        <div id="editActions" class="hidden gap-2">
+          <button type="button" id="modalPinBtn" class="flex-1 bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 py-2.5 rounded-lg text-sm hover:bg-gray-200 dark:hover:bg-slate-600 transition-all no-tap">置顶</button>
+          <button type="button" id="modalCopyBtn" class="flex-1 bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 py-2.5 rounded-lg text-sm hover:bg-gray-200 dark:hover:bg-slate-600 transition-all no-tap">复制链接</button>
         </div>
         <button type="submit" class="w-full bg-primary text-white py-3 rounded-lg shadow-md hover:opacity-90 transition-all mt-2 text-base no-tap">保存网址</button>
       </form>
     </div>
   </div>
 
-  <div id="deleteModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-100 hidden backdrop-blur-sm no-tap">
+  <div id="deleteModal" class="fixed inset-0 bg-black/40 flex items-center justify-center hidden backdrop-blur-sm no-tap" style="z-index: 910;">
     <div class="modal-glass w-[94%] max-w-md p-5 shadow-2xl">
       <div class="flex justify-between items-center mb-4">
         <h2 class="text-lg font-bold text-primary">删除确认</h2>
@@ -861,7 +868,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     </div>
   </div>
 
-  <div id="apiDocModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-101 hidden backdrop-blur-sm no-tap">
+  <div id="apiDocModal" class="fixed inset-0 bg-black/40 flex items-center justify-center hidden backdrop-blur-sm no-tap" style="z-index: 920;">
     <div class="modal-glass w-[94%] max-w-2xl max-h-[80vh] overflow-y-auto p-6 shadow-2xl">
       <div class="flex justify-between items-center mb-4">
         <h2 class="text-lg font-bold text-primary flex items-center gap-2">
@@ -946,7 +953,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     </div>
   </div>
 
-  <div id="dataModal" class="fixed inset-0 bg-black/40 flex items-center justify-center z-102 hidden backdrop-blur-sm no-tap">
+  <div id="dataModal" class="fixed inset-0 bg-black/40 flex items-center justify-center hidden backdrop-blur-sm no-tap" style="z-index: 930;">
     <div class="modal-glass w-[94%] max-w-md p-5 shadow-2xl">
       <div class="flex justify-between items-center mb-4">
         <h2 class="text-lg font-bold text-primary flex items-center gap-2">
@@ -1264,12 +1271,23 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         const item = document.createElement('div');
         item.className = 'category-dropdown-item px-3 py-2 rounded-md cursor-pointer text-gray-800 dark:text-gray-200 no-tap';
         item.textContent = cat;
+        item.addEventListener('mousedown', (ev) => ev.preventDefault());
         item.addEventListener('click', () => {
           categoryInput.value = cat;
           categoryDropdown.classList.add('hidden');
         });
         categoryDropdownItems.appendChild(item);
       });
+      // 固定在输入框正下方，避免被弹窗内容层级/滚动影响而盖住表单
+      const rect = categoryInput.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 16;
+      categoryDropdown.style.position = 'fixed';
+      categoryDropdown.style.left = rect.left + 'px';
+      categoryDropdown.style.top = (rect.bottom + 4) + 'px';
+      categoryDropdown.style.width = rect.width + 'px';
+      categoryDropdown.style.maxHeight = Math.max(120, Math.min(200, below)) + 'px';
+      categoryDropdown.style.overflowY = 'auto';
+      categoryDropdown.style.zIndex = '1000';
       categoryDropdown.classList.remove('hidden');
     }
 
@@ -1353,8 +1371,6 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           html += '<h3 class="font-bold text-xs sm:text-sm truncate" title="' + esc(name) + '">' + esc(name) + '</h3>';
           html += '</div>';
           html += '<div class="card-actions flex items-center gap-0.5 shrink-0">';
-          html += '<button class="top-btn text-gray-500 dark:text-gray-400 hover:text-primary p-1 rounded no-tap relative z-20" title="置顶" data-name="' + esc(name) + '" data-category="' + esc(catName) + '"><i class="fa fa-arrow-up text-xs"></i></button>';
-          html += '<button class="copy-btn text-gray-500 dark:text-gray-400 hover:text-primary p-1 rounded no-tap relative z-20" title="复制链接" data-url="' + esc(link) + '"><i class="fa fa-copy text-xs"></i></button>';
           html += '<button class="edit-btn text-secondary hover:text-primary p-1 rounded no-tap relative z-20" title="编辑" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-pencil text-xs"></i></button>';
           html += '<button class="delete-btn text-red-400 hover:text-red-600 dark:text-red-500 dark:hover:text-red-300 p-1 rounded no-tap relative z-20" title="删除" data-name="' + esc(name) + '" data-url="' + esc(link) + '" data-category="' + esc(catName) + '"><i class="fa fa-trash text-xs"></i></button>';
           html += '</div>';
@@ -1435,9 +1451,10 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       document.getElementById('originalName').value = '';
       document.getElementById('originalUrl').value = '';
       isEditingInput.value = 'false';
+      document.getElementById('editActions').classList.add('hidden');
+      document.getElementById('editActions').classList.remove('flex');
       modal.classList.remove('hidden');
       nameInput.focus();
-      renderCategoryDropdown();
     }
 
     function editBookmark(name, url, category) {
@@ -1450,9 +1467,12 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       document.getElementById('originalName').value = name;
       document.getElementById('originalUrl').value = url;
       isEditingInput.value = 'true';
+      if (nameHint) nameHint.textContent = '可点「获取名称」重新读取，或直接手改';
+      const ea = document.getElementById('editActions');
+      ea.classList.remove('hidden');
+      ea.classList.add('flex');
       modal.classList.remove('hidden');
       nameInput.focus();
-      renderCategoryDropdown();
     }
 
     function showDeleteModal(name, url, category) {
@@ -1531,6 +1551,8 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       isEditingInput = document.getElementById('isEditing');
       categoryDropdown = document.getElementById('categoryDropdown');
       categoryDropdownItems = document.getElementById('categoryDropdownItems');
+      // 挪到 body 下：弹窗的 backdrop-blur 会成为 fixed 定位的包含块，不挪出去会算错位置
+      document.body.appendChild(categoryDropdown);
       themeToggle = document.getElementById('themeToggle');
       logoutBtn = document.getElementById('logoutBtn');
       
@@ -1575,8 +1597,44 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         lookupTitle();
       });
       nameInput.addEventListener('input', () => {
-        nameAuto = false;
-        nameHint.textContent = '已手动修改名称';
+        if (nameInput.value.trim()) {
+          nameAuto = false;
+          nameHint.textContent = '已手动修改名称';
+        } else {
+          // 清空后重新回到自动模式，改网址时继续自动识别
+          nameAuto = true;
+          nameHint.textContent = '✨ 填了网址会自动读取网站名称，可手动修改';
+        }
+      });
+
+      // 手动获取一次名称：读网页 <title>，读不到就用域名
+      document.getElementById('fetchNameBtn').addEventListener('click', async () => {
+        const raw = urlInput.value.trim();
+        if (!raw) { showToast('请先填网站地址'); return; }
+        const seq = ++titleSeq;
+        nameHint.textContent = '正在读取网站名称…';
+        const title = await readSiteTitle(raw);
+        if (seq !== titleSeq) return;
+        if (title) {
+          nameInput.value = title;
+          nameHint.textContent = '已读取网站名称，可手动修改';
+        } else {
+          const guess = deriveName(raw);
+          if (guess) nameInput.value = guess;
+          nameHint.textContent = '没读到网站标题，已按域名生成，可手动修改';
+        }
+      });
+
+      // 编辑弹窗里的置顶与复制（卡片上已去掉，避免挤占名称宽度）
+      document.getElementById('modalPinBtn').addEventListener('click', () => {
+        const nm = nameInput.value.trim() || document.getElementById('originalName').value;
+        const cat = editCategoryInput.value || categoryInput.value.trim() || '未分类';
+        modal.classList.add('hidden');
+        pinToTop(nm, cat);
+      });
+      document.getElementById('modalCopyBtn').addEventListener('click', () => {
+        const u = urlInput.value.trim();
+        if (u) copyText(u);
       });
       
       const apiDocBtn = document.getElementById('apiDocBtn');
@@ -1694,6 +1752,9 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
 
       categoryInput.addEventListener('input', renderCategoryDropdown);
       categoryInput.addEventListener('focus', renderCategoryDropdown);
+      categoryInput.addEventListener('blur', () => setTimeout(() => categoryDropdown.classList.add('hidden'), 150));
+      window.addEventListener('scroll', () => categoryDropdown.classList.add('hidden'), true);
+      window.addEventListener('resize', () => categoryDropdown.classList.add('hidden'));
       document.addEventListener('click', (e) => {
         if (!categoryInput.contains(e.target) && !categoryDropdown.contains(e.target)) {
           categoryDropdown.classList.add('hidden');
@@ -1718,18 +1779,10 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           renderView();
           return;
         }
-        const topBtn = e.target.closest('.top-btn');
-        const copyBtn = e.target.closest('.copy-btn');
         const editBtn = e.target.closest('.edit-btn');
         const deleteBtn = e.target.closest('.delete-btn');
         const card = e.target.closest('.glass, .glass-dark');
-        if (topBtn) {
-          e.stopPropagation();
-          pinToTop(topBtn.dataset.name, topBtn.dataset.category);
-        } else if (copyBtn) {
-          e.stopPropagation();
-          copyText(copyBtn.dataset.url);
-        } else if (editBtn) {
+        if (editBtn) {
           e.stopPropagation();
           editBookmark(editBtn.dataset.name, editBtn.dataset.url, editBtn.dataset.category);
         } else if (deleteBtn) {
