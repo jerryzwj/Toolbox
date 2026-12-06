@@ -264,6 +264,10 @@ Cookie 属性：`Max-Age=86400; Path=/; HttpOnly; SameSite=Strict; Secure`。
 
 ## 相关
 
-`JianNavNative/` 是现在的 Android 客户端，纯原生 Kotlin + Compose 实现，直接调本节列出的 REST 接口，不再套 WebView，详见该目录 `README.md`。
+`JianNavNative/` 是现在的 Android 客户端，纯原生 Kotlin + Compose 实现，直接调本节列出的 REST 接口，不套 WebView，支持深浅色切换，详见该目录 `README.md`。
 
-`PersonalHome/` 是旧的 WebView 套壳客户端，加载本 Worker 地址，支持进度条、错误页、离线缓存与外部链接跳转，已被 `JianNavNative` 取代，保留仅作参考。换站点只需改 `MainActivity.java` 的 `BASE_URL`，详见该目录 README。注意整页密码会先显示在 WebView 里，首次打开要手动输一次。
+| 浅色 | 深色 |
+| --- | --- |
+| <img src="JianNavNative/docs/home-light.png" width="240"> | <img src="JianNavNative/docs/home-dark.png" width="240"> |
+
+原先 `PersonalHome/` 那个 WebView 套壳客户端（加载 Worker 页面、进度条、错误页、离线缓存）已被上面的原生客户端取代，代码已删除，需要时从 Git 历史里取。

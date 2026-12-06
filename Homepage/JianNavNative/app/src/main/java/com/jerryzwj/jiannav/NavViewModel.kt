@@ -2,6 +2,7 @@ package com.jerryzwj.jiannav
 
 import android.app.Application
 import android.content.Context
+import android.content.res.Configuration
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -35,6 +36,18 @@ class NavViewModel(app: Application) : AndroidViewModel(app) {
     var selectedCategory by mutableStateOf<String?>(null)
     var collapsed by mutableStateOf<Set<String>>(emptySet())
         private set
+
+    /** 深浅色。首次启动跟随系统，用户手动切换后固定下来。 */
+    var dark by mutableStateOf(
+        if (prefs.contains(KEY_THEME)) prefs.getBoolean(KEY_THEME, false)
+        else (app.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    )
+        private set
+
+    fun toggleTheme() {
+        dark = !dark
+        prefs.edit().putBoolean(KEY_THEME, dark).apply()
+    }
 
     init {
         Api.cookie = prefs.getString(KEY_COOKIE, null)
@@ -186,5 +199,6 @@ class NavViewModel(app: Application) : AndroidViewModel(app) {
     companion object {
         private const val KEY_COOKIE = "cookie"
         private const val KEY_COLLAPSED = "collapsed"
+        private const val KEY_THEME = "dark"
     }
 }

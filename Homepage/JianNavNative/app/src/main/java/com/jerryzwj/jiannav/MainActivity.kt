@@ -34,11 +34,13 @@ import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Logout
 import androidx.compose.material.icons.rounded.MoreVert
@@ -61,18 +63,23 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
@@ -82,32 +89,94 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.launch
 
-private val Primary = Color(0xFF3B5BFE)
-private val Bg = Color(0xFFF5F7FB)
-private val CardBg = Color(0xFFE3ECFD)
-private val TextMain = Color(0xFF1F2430)
-private val TextSub = Color(0xFF6B7280)
-private val Brand = Color(0xFF22C55E)
+/** 一套配色。浅色是白底蓝卡，深色是近黑底深蓝卡，其余语义一致。 */
+private data class Palette(
+    val primary: Color,
+    val bg: Color,
+    val card: Color,
+    val surface: Color,
+    val textMain: Color,
+    val textSub: Color,
+    val hint: Color,
+    val chipBorder: Color,
+    val chipText: Color,
+    val chipUnselected: Color,
+    val iconBg: Color,
+    val brand: Color
+)
+
+private val LightPalette = Palette(
+    primary = Color(0xFF3B5BFE),
+    bg = Color(0xFFF5F7FB),
+    card = Color(0xFFE3ECFD),
+    surface = Color(0xFFFFFFFF),
+    textMain = Color(0xFF1F2430),
+    textSub = Color(0xFF6B7280),
+    hint = Color(0xFF9CA3AF),
+    chipBorder = Color(0xFFE5E9F2),
+    chipText = Color(0xFF4B5563),
+    chipUnselected = Color(0xFFF1F3F9),
+    iconBg = Color(0x334A5BFE),
+    brand = Color(0xFF22C55E)
+)
+
+private val DarkPalette = Palette(
+    primary = Color(0xFF7B93FF),
+    bg = Color(0xFF0E1218),
+    card = Color(0xFF1A2230),
+    surface = Color(0xFF161C25),
+    textMain = Color(0xFFE7ECF4),
+    textSub = Color(0xFF98A2B3),
+    hint = Color(0xFF6B7280),
+    chipBorder = Color(0xFF27303D),
+    chipText = Color(0xFFC6CFDB),
+    chipUnselected = Color(0xFF1D242E),
+    iconBg = Color(0x4D7B93FF),
+    brand = Color(0xFF22C55E)
+)
+
+private val LocalPalette = staticCompositionLocalOf { LightPalette }
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = Primary,
-                    onPrimary = Color.White,
-                    background = Bg,
-                    surface = Color.White,
-                    onSurface = TextMain
-                )
-            ) {
-                Surface(color = Bg, modifier = Modifier.fillMaxSize()) {
-                    val vm: NavViewModel = viewModel()
-                    if (vm.loggedIn) HomeScreen(vm) else LoginScreen(vm)
+            val vm: NavViewModel = viewModel()
+            val palette = if (vm.dark) DarkPalette else LightPalette
+            SideEffect {
+                window.statusBarColor = palette.bg.toArgb()
+                window.navigationBarColor = palette.bg.toArgb()
+                val controller = WindowCompat.getInsetsController(window, window.decorView)
+                controller.isAppearanceLightStatusBars = !vm.dark
+                controller.isAppearanceLightNavigationBars = !vm.dark
+            }
+            CompositionLocalProvider(LocalPalette provides palette) {
+                MaterialTheme(
+                    colorScheme = if (vm.dark) darkColorScheme(
+                        primary = palette.primary,
+                        onPrimary = Color(0xFF0E1218),
+                        background = palette.bg,
+                        surface = palette.surface,
+                        onSurface = palette.textMain,
+                        surfaceVariant = palette.card,
+                        onSurfaceVariant = palette.textSub,
+                        outline = palette.chipBorder
+                    ) else lightColorScheme(
+                        primary = palette.primary,
+                        onPrimary = Color.White,
+                        background = palette.bg,
+                        surface = palette.surface,
+                        onSurface = palette.textMain,
+                        outline = palette.chipBorder
+                    )
+                ) {
+                    Surface(color = palette.bg, modifier = Modifier.fillMaxSize()) {
+                        if (vm.loggedIn) HomeScreen(vm) else LoginScreen(vm)
+                    }
                 }
             }
         }
@@ -116,6 +185,7 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun LoginScreen(vm: NavViewModel) {
+    val p = LocalPalette.current
     var pwd by remember { mutableStateOf("") }
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 28.dp),
@@ -123,15 +193,15 @@ private fun LoginScreen(vm: NavViewModel) {
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(
-            modifier = Modifier.size(66.dp).clip(RoundedCornerShape(20.dp)).background(Brand),
+            modifier = Modifier.size(66.dp).clip(RoundedCornerShape(20.dp)).background(p.brand),
             contentAlignment = Alignment.Center
         ) {
             Icon(Icons.Rounded.ViewModule, null, tint = Color.White, modifier = Modifier.size(34.dp))
         }
         Spacer(Modifier.height(18.dp))
-        Text("简·导航", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = TextMain)
+        Text("简·导航", fontSize = 24.sp, fontWeight = FontWeight.Bold, color = p.textMain)
         Spacer(Modifier.height(6.dp))
-        Text("输入页面访问密码", fontSize = 13.sp, color = TextSub)
+        Text("输入页面访问密码", fontSize = 13.sp, color = p.textSub)
         Spacer(Modifier.height(26.dp))
         OutlinedTextField(
             value = pwd,
@@ -140,7 +210,7 @@ private fun LoginScreen(vm: NavViewModel) {
             singleLine = true,
             shape = RoundedCornerShape(14.dp),
             placeholder = { Text("页面访问密码") },
-            leadingIcon = { Icon(Icons.Rounded.Lock, null, tint = TextSub) },
+            leadingIcon = { Icon(Icons.Rounded.Lock, null, tint = p.textSub) },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done)
         )
         vm.error?.let {
@@ -157,13 +227,22 @@ private fun LoginScreen(vm: NavViewModel) {
             else Text("进入", fontSize = 16.sp)
         }
         Spacer(Modifier.height(14.dp))
-        Text("登录状态本地保存，服务端 Cookie 有效期 24 小时", fontSize = 12.sp, color = Color(0xFF9CA3AF))
+        Text("登录状态本地保存，服务端 Cookie 有效期 24 小时", fontSize = 12.sp, color = p.hint)
+        Spacer(Modifier.height(8.dp))
+        IconButton(onClick = { vm.toggleTheme() }) {
+            Icon(
+                if (vm.dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                if (vm.dark) "切换到浅色" else "切换到深色",
+                tint = p.textSub
+            )
+        }
     }
 }
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 private fun HomeScreen(vm: NavViewModel) {
+    val p = LocalPalette.current
     val ctx = LocalContext.current
     val clipboard = LocalClipboardManager.current
     val snackbar = remember { SnackbarHostState() }
@@ -183,29 +262,36 @@ private fun HomeScreen(vm: NavViewModel) {
     }
 
     Scaffold(
-        containerColor = Bg,
+        containerColor = p.bg,
         snackbarHost = { SnackbarHost(snackbar) },
         topBar = {
             Row(
-                modifier = Modifier.fillMaxWidth().background(Bg).statusBarsPadding()
+                modifier = Modifier.fillMaxWidth().background(p.bg).statusBarsPadding()
                     .padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
-                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(Brand),
+                    modifier = Modifier.size(30.dp).clip(RoundedCornerShape(9.dp)).background(p.brand),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(Icons.Rounded.ViewModule, null, tint = Color.White, modifier = Modifier.size(18.dp))
                 }
                 Spacer(Modifier.width(10.dp))
-                Text("简·导航", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = TextMain)
+                Text("简·导航", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = p.textMain)
                 Spacer(Modifier.weight(1f))
+                IconButton(onClick = { vm.toggleTheme() }) {
+                    Icon(
+                        if (vm.dark) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                        if (vm.dark) "切换到浅色" else "切换到深色",
+                        tint = p.textSub
+                    )
+                }
                 IconButton(onClick = { vm.refresh() }) {
-                    Icon(Icons.Rounded.Refresh, "刷新", tint = TextSub)
+                    Icon(Icons.Rounded.Refresh, "刷新", tint = p.textSub)
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, "更多", tint = TextSub)
+                        Icon(Icons.Rounded.MoreVert, "更多", tint = p.textSub)
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(
@@ -218,7 +304,7 @@ private fun HomeScreen(vm: NavViewModel) {
             }
         },
         floatingActionButton = {
-            FloatingActionButton(onClick = { adding = true }, containerColor = Primary, contentColor = Color.White) {
+            FloatingActionButton(onClick = { adding = true }, containerColor = p.primary, contentColor = Color.White) {
                 Icon(Icons.Rounded.Add, "添加网址")
             }
         }
@@ -232,11 +318,11 @@ private fun HomeScreen(vm: NavViewModel) {
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 placeholder = { Text("搜索名称或网址", fontSize = 14.sp) },
-                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = TextSub) },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = p.textSub) },
                 trailingIcon = {
                     if (vm.keyword.isNotEmpty()) {
                         IconButton(onClick = { vm.keyword = "" }) {
-                            Icon(Icons.Rounded.Close, "清空", tint = TextSub)
+                            Icon(Icons.Rounded.Close, "清空", tint = p.textSub)
                         }
                     }
                 }
@@ -258,15 +344,15 @@ private fun HomeScreen(vm: NavViewModel) {
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
-                            .background(if (selected) Primary else Color.White)
-                            .border(1.dp, if (selected) Primary else Color(0xFFE5E9F2), RoundedCornerShape(50))
+                            .background(if (selected) p.primary else p.surface)
+                            .border(1.dp, if (selected) p.primary else p.chipBorder, RoundedCornerShape(50))
                             .combinedClickable(onClick = { vm.selectedCategory = value })
                             .padding(horizontal = 15.dp, vertical = 8.dp)
                     ) {
                         Text(
                             label,
                             fontSize = 13.sp,
-                            color = if (selected) Color.White else Color(0xFF4B5563),
+                            color = if (selected) Color.White else p.chipText,
                             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal
                         )
                     }
@@ -276,11 +362,11 @@ private fun HomeScreen(vm: NavViewModel) {
             Box(Modifier.weight(1f)) {
                 when {
                     vm.loading && vm.bookmarks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = Primary)
+                        CircularProgressIndicator(color = p.primary)
                     }
                     vm.bookmarks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Text(vm.error ?: "还没有网址", color = TextSub, fontSize = 14.sp)
+                            Text(vm.error ?: "还没有网址", color = p.textSub, fontSize = 14.sp)
                             Spacer(Modifier.height(12.dp))
                             TextButton(onClick = { vm.refresh() }) { Text("重新加载") }
                         }
@@ -295,21 +381,21 @@ private fun HomeScreen(vm: NavViewModel) {
                                 stickyHeader(key = "h-${group.name}") {
                                     val collapsed = vm.keyword.isBlank() && vm.collapsed.contains(group.name)
                                     Row(
-                                        modifier = Modifier.fillMaxWidth().background(Bg)
+                                        modifier = Modifier.fillMaxWidth().background(p.bg)
                                             .combinedClickable(onClick = { vm.toggleCollapse(group.name) })
                                             .padding(horizontal = 16.dp, vertical = 10.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(Icons.Rounded.Folder, null, tint = Primary, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Folder, null, tint = p.primary, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
                                         Text(
                                             "${group.name}（${group.items.size}个）",
-                                            fontSize = 15.sp, fontWeight = FontWeight.Bold, color = TextMain
+                                            fontSize = 15.sp, fontWeight = FontWeight.Bold, color = p.textMain
                                         )
                                         Spacer(Modifier.weight(1f))
                                         Icon(
                                             if (collapsed) Icons.Rounded.KeyboardArrowDown else Icons.Rounded.KeyboardArrowUp,
-                                            null, tint = TextSub, modifier = Modifier.size(18.dp)
+                                            null, tint = p.textSub, modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -403,24 +489,25 @@ private fun BookmarkCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val p = LocalPalette.current
     var menu by remember { mutableStateOf(false) }
     Box(modifier = modifier.height(84.dp)) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(RoundedCornerShape(16.dp))
-                .background(CardBg)
+                .background(p.card)
                 .combinedClickable(onClick = onOpen, onLongClick = { menu = true })
                 .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
-                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(Color(0x334A5BFE)),
+                    modifier = Modifier.size(24.dp).clip(RoundedCornerShape(7.dp)).background(p.iconBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         item.name.take(1).uppercase(),
-                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Primary
+                        fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.primary
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -428,7 +515,7 @@ private fun BookmarkCard(
                     item.name,
                     fontSize = 13.sp,
                     fontWeight = FontWeight.Bold,
-                    color = TextMain,
+                    color = p.textMain,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -437,7 +524,7 @@ private fun BookmarkCard(
             Text(
                 item.url,
                 fontSize = 11.sp,
-                color = Color(0xFF6B7280),
+                color = p.textSub,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
@@ -465,6 +552,7 @@ private fun BookmarkDialog(
     onDismiss: () -> Unit,
     onSave: (String, String, String) -> Unit
 ) {
+    val p = LocalPalette.current
     var name by remember(item) { mutableStateOf(item?.name.orEmpty()) }
     var url by remember(item) { mutableStateOf(item?.url.orEmpty()) }
     var category by remember(item) { mutableStateOf(item?.category.orEmpty()) }
@@ -491,7 +579,7 @@ private fun BookmarkDialog(
         text = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("网站名称", fontSize = 13.sp, color = TextSub, modifier = Modifier.weight(1f))
+                    Text("网站名称", fontSize = 13.sp, color = p.textSub, modifier = Modifier.weight(1f))
                     TextButton(onClick = doFetch, enabled = !fetching) {
                         Text(if (fetching) "识别中…" else "获取名称", fontSize = 13.sp)
                     }
@@ -504,10 +592,10 @@ private fun BookmarkDialog(
                     shape = RoundedCornerShape(12.dp),
                     placeholder = { Text("例如：百度") }
                 )
-                Text(hint, fontSize = 11.sp, color = Color(0xFF9CA3AF), modifier = Modifier.padding(top = 4.dp))
+                Text(hint, fontSize = 11.sp, color = p.hint, modifier = Modifier.padding(top = 4.dp))
 
                 Spacer(Modifier.height(10.dp))
-                Text("网站地址", fontSize = 13.sp, color = TextSub)
+                Text("网站地址", fontSize = 13.sp, color = p.textSub)
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
@@ -519,7 +607,7 @@ private fun BookmarkDialog(
                 )
 
                 Spacer(Modifier.height(10.dp))
-                Text("分类", fontSize = 13.sp, color = TextSub)
+                Text("分类", fontSize = 13.sp, color = p.textSub)
                 OutlinedTextField(
                     value = category,
                     onValueChange = { category = it },
@@ -539,11 +627,11 @@ private fun BookmarkDialog(
                                 modifier = Modifier
                                     .padding(vertical = 2.dp)
                                     .clip(RoundedCornerShape(50))
-                                    .background(if (on) Primary else Color(0xFFF1F3F9))
+                                    .background(if (on) p.primary else p.chipUnselected)
                                     .combinedClickable(onClick = { category = cat })
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
-                                Text(cat, fontSize = 12.sp, color = if (on) Color.White else Color(0xFF4B5563))
+                                Text(cat, fontSize = 12.sp, color = if (on) Color.White else p.chipText)
                             }
                         }
                     }
