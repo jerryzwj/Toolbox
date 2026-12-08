@@ -560,29 +560,36 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         border-radius: 16px;
         background: rgba(255, 255, 255, 0.95);
         box-shadow: 0 12px 36px rgba(15, 23, 42, 0.12);
+        max-height: 90vh;
+        overflow-y: auto;
       }
       .dark .modal-glass {
         background: rgba(17, 24, 39, 0.97);
         border: 0;
         box-shadow: 0 16px 44px rgba(0, 0, 0, 0.55);
       }
-      .category-dropdown {
-        max-height: 180px;
-        overflow-y: auto;
-        z-index: 100;
-        border: 0;
-        box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
-      }
-      .category-dropdown-item {
+      .cat-chip {
         transition: all 0.15s ease;
+        border: 1px solid rgba(147, 51, 234, 0.16);
+        background: rgba(255, 255, 255, 0.9);
+        color: #4b5563;
       }
-      .category-dropdown-item:hover {
-        background-color: rgba(138, 43, 226, 0.1);
+      .dark .cat-chip {
+        border-color: rgba(216, 180, 254, 0.22);
+        background: rgba(30, 41, 59, 0.85);
+        color: #d1d5db;
+      }
+      .cat-chip:hover {
+        border-color: rgba(138, 43, 226, 0.55);
         color: #8a2be2;
       }
-      .dark .category-dropdown-item:hover {
-        background-color: rgba(138, 43, 226, 0.2);
+      .dark .cat-chip:hover {
         color: #d8b4fe;
+      }
+      .cat-chip.active {
+        background: linear-gradient(135deg, #165DFF, #8a2be2);
+        color: #fff;
+        border-color: transparent;
       }
       .card-hover {
         transition: all 0.25s ease;
@@ -833,13 +840,11 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
           <input type="url" id="url" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="https://www.baidu.com">
           <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">✅ 无需加载图标，页面更流畅</p>
         </div>
-        <div class="relative">
+        <div>
           <label class="block text-sm font-medium mb-1.5 text-gray-700 dark:text-gray-200">分类（必填）</label>
           <input type="text" id="category" required autocomplete="off" class="w-full px-4 py-3 rounded-lg border border-gray-200 dark:border-gray-600 bg-white/95 dark:bg-slate-800 outline-none focus:ring-2 focus:ring-primary/60 focus:border-primary text-gray-800 dark:text-white placeholder:text-gray-500 dark:placeholder:text-gray-400 text-base" placeholder="例如：工具类、影音类、编程类">
-          <div id="categoryDropdown" class="category-dropdown rounded-lg bg-white dark:bg-slate-800 shadow-lg hidden">
-            <div id="categoryDropdownItems" class="p-2 space-y-1"></div>
-          </div>
-          <p class="text-xs text-gray-600 dark:text-gray-300 mt-1">💡 可直接选择已有分类，或输入新分类</p>
+          <div id="categoryChips" class="flex flex-wrap gap-2 mt-2.5 max-h-28 overflow-y-auto"></div>
+          <p class="text-xs text-gray-600 dark:text-gray-300 mt-1.5">💡 点下面的分类直接填入，也可以自己输一个新的</p>
         </div>
         <div id="editActions" class="hidden gap-2">
           <button type="button" id="modalPinBtn" class="flex-1 bg-gray-100 dark:bg-slate-700 text-gray-700 dark:text-gray-200 py-2.5 rounded-lg text-sm hover:bg-gray-200 dark:hover:bg-slate-600 transition-all no-tap">置顶</button>
@@ -1014,7 +1019,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
     let nameAuto = true;
     let titleTimer = null;
     let titleSeq = 0;
-    let categoryDropdown, categoryDropdownItems;
+    let categoryChips;
     let themeToggle, logoutBtn;
     let deleteModal, closeDeleteBtn, deleteNameInput;
     let deleteUrlInput, deleteCategoryInput, confirmDeleteBtn;
@@ -1257,38 +1262,28 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       renderView();
     }
 
-    function renderCategoryDropdown() {
-      const inputVal = categoryInput.value.trim().toLowerCase();
-      const matchedCategories = allCategories.filter(cat => 
-        cat.toLowerCase().includes(inputVal)
-      );
-      if (matchedCategories.length === 0) {
-        categoryDropdown.classList.add('hidden');
+    function renderCategoryChips() {
+      if (!categoryChips) return;
+      const current = categoryInput.value.trim();
+      categoryChips.innerHTML = '';
+      if (!allCategories.length) {
+        const empty = document.createElement('span');
+        empty.className = 'text-xs text-gray-500 dark:text-gray-400';
+        empty.textContent = '还没有分类，直接输入一个就行';
+        categoryChips.appendChild(empty);
         return;
       }
-      categoryDropdownItems.innerHTML = '';
-      matchedCategories.forEach(cat => {
-        const item = document.createElement('div');
-        item.className = 'category-dropdown-item px-3 py-2 rounded-md cursor-pointer text-gray-800 dark:text-gray-200 no-tap';
-        item.textContent = cat;
-        item.addEventListener('mousedown', (ev) => ev.preventDefault());
-        item.addEventListener('click', () => {
+      allCategories.forEach(cat => {
+        const chip = document.createElement('button');
+        chip.type = 'button';
+        chip.className = 'cat-chip px-3 py-1.5 rounded-full text-sm no-tap' + (cat === current ? ' active' : '');
+        chip.textContent = cat;
+        chip.addEventListener('click', () => {
           categoryInput.value = cat;
-          categoryDropdown.classList.add('hidden');
+          renderCategoryChips();
         });
-        categoryDropdownItems.appendChild(item);
+        categoryChips.appendChild(chip);
       });
-      // 固定在输入框正下方，避免被弹窗内容层级/滚动影响而盖住表单
-      const rect = categoryInput.getBoundingClientRect();
-      const below = window.innerHeight - rect.bottom - 16;
-      categoryDropdown.style.position = 'fixed';
-      categoryDropdown.style.left = rect.left + 'px';
-      categoryDropdown.style.top = (rect.bottom + 4) + 'px';
-      categoryDropdown.style.width = rect.width + 'px';
-      categoryDropdown.style.maxHeight = Math.max(120, Math.min(200, below)) + 'px';
-      categoryDropdown.style.overflowY = 'auto';
-      categoryDropdown.style.zIndex = '1000';
-      categoryDropdown.classList.remove('hidden');
     }
 
     function renderCategoryFilter() {
@@ -1453,6 +1448,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       isEditingInput.value = 'false';
       document.getElementById('editActions').classList.add('hidden');
       document.getElementById('editActions').classList.remove('flex');
+      renderCategoryChips();
       modal.classList.remove('hidden');
       nameInput.focus();
     }
@@ -1471,6 +1467,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       const ea = document.getElementById('editActions');
       ea.classList.remove('hidden');
       ea.classList.add('flex');
+      renderCategoryChips();
       modal.classList.remove('hidden');
       nameInput.focus();
     }
@@ -1549,10 +1546,7 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
       categoryInput = document.getElementById('category');
       editCategoryInput = document.getElementById('editCategory');
       isEditingInput = document.getElementById('isEditing');
-      categoryDropdown = document.getElementById('categoryDropdown');
-      categoryDropdownItems = document.getElementById('categoryDropdownItems');
-      // 挪到 body 下：弹窗的 backdrop-blur 会成为 fixed 定位的包含块，不挪出去会算错位置
-      document.body.appendChild(categoryDropdown);
+      categoryChips = document.getElementById('categoryChips');
       themeToggle = document.getElementById('themeToggle');
       logoutBtn = document.getElementById('logoutBtn');
       
@@ -1750,16 +1744,8 @@ document.getElementById('pwd').onkeydown=e=>{if(e.key==='Enter')submitLogin()}
         searchInput.focus();
       });
 
-      categoryInput.addEventListener('input', renderCategoryDropdown);
-      categoryInput.addEventListener('focus', renderCategoryDropdown);
-      categoryInput.addEventListener('blur', () => setTimeout(() => categoryDropdown.classList.add('hidden'), 150));
-      window.addEventListener('scroll', () => categoryDropdown.classList.add('hidden'), true);
-      window.addEventListener('resize', () => categoryDropdown.classList.add('hidden'));
-      document.addEventListener('click', (e) => {
-        if (!categoryInput.contains(e.target) && !categoryDropdown.contains(e.target)) {
-          categoryDropdown.classList.add('hidden');
-        }
-      });
+      categoryInput.addEventListener('input', renderCategoryChips);
+      categoryInput.addEventListener('focus', renderCategoryChips);
       addBtn.addEventListener('click', addBookmark);
       closeBtn.addEventListener('click', () => modal.classList.add('hidden'));
       modal.addEventListener('click', (e) => e.target === modal && modal.classList.add('hidden'));

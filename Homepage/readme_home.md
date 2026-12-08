@@ -249,8 +249,15 @@ Cookie 属性：`Max-Age=86400; Path=/; HttpOnly; SameSite=Strict; Secure`。
 - **删除**：`#deleteModal` 二次确认，不再需要密码。
 - **API 文档**：`#apiDocModal`，`max-w-2xl` 可滚动，内容硬编码在页面里，改接口记得同步这块。
 - **卡片**：首字生成图标，整卡点击 `window.open` 新标签打开，卡片上只有编辑、删除两个按钮（用 `e.stopPropagation()` 防误跳转）。手机上四个按钮会挤到名称只剩两三个字，所以置顶、复制收进了编辑弹窗；拖拽结束后 300ms 内不触发跳转，避免误开页面。
-- **分类下拉**：`#categoryDropdown` 初始化时 `appendChild` 到 `body`，用 `getBoundingClientRect` 做 fixed 定位贴在分类输入框正下方。弹窗用了 `backdrop-blur`，会成为 fixed 的包含块，留在弹窗里定位会算偏、盖住表单。
-- **弹窗层级**：吸顶的分类标题 `z-index: 20`，而 Tailwind 默认没有 `z-99` 这类类名，弹窗层叠上下文失效会被标题压住。现在四个弹窗都用内联 `z-index: 900~930`，下拉 1000。
+- **分类选择**：不再用下拉浮层，改成输入框下方常驻一排 chips（`#categoryChips`），由 `renderCategoryChips()` 按已有分类生成，选中态高亮；点一下填进输入框，也可以直接手输新分类。输入框 `input` / `focus` 时重绘以更新高亮。手机上不会再有浮层遮住上面几行表单。
+- **弹窗层级**：吸顶的分类标题 `z-index: 20`，而 Tailwind 默认没有 `z-99` 这类类名，弹窗层叠上下文失效会被标题压住。现在四个弹窗都用内联 `z-index: 900~930`。
+- **弹窗高度**：`.modal-glass` 统一 `max-height: 90vh` + `overflow-y: auto`，分类多到两排时小屏也不会顶出可视区。
+
+分类选择的样子（点击直接填入并高亮，也可以手输新分类）：
+
+| 浅色 | 深色 |
+| --- | --- |
+| ![分类 chips 浅色](docs/category-chips-light.png) | ![分类 chips 深色](docs/category-chips-dark.png) |
 - **新增名称**：填了网址后前端先按域名给个占位名，随后调 `/api/site-title` 让服务端去抓目标网页 `<title>` 回填；抓不到（反爬 412、超时、无 title）就保留域名名并在提示里说明。手动改过名称后不再自动覆盖；编辑已有书签时不自动填充。
 - **`/api/site-title` 是唯一会出站请求的接口**：6 秒超时，只读前 300KB，只取 `<title>`，不做其他解析；上线前请确认这个出口行为可接受。
 - **事件绑定**：书签列表走事件委托绑一次，重渲染无需重复绑定。
